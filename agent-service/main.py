@@ -1,14 +1,19 @@
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+from agent import ask_agent
+
 
 app = FastAPI(
     title="StudyMate API",
-    description="Backend du projet Assistant Étudiant",
+    description="Backend de l'application Assistant Étudiant avec agent IA",
     version="1.0.0"
 )
 
-# Autoriser la communication avec le frontend Next.js
+
+# Autoriser la communication avec Next.js
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000"],
@@ -17,7 +22,11 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Compteur initial
+
+# ==========================================
+# 1. COMPTEUR FASTAPI
+# ==========================================
+
 counter = 0
 
 
@@ -39,6 +48,7 @@ def get_counter():
 def increment_counter():
     global counter
     counter += 1
+
     return {
         "counter": counter,
         "message": "Compteur incrémenté"
@@ -49,7 +59,27 @@ def increment_counter():
 def decrement_counter():
     global counter
     counter -= 1
+
     return {
         "counter": counter,
         "message": "Compteur décrémenté"
+    }
+
+
+# ==========================================
+# 2. AGENT IA STUDYMATE
+# ==========================================
+
+class AgentRequest(BaseModel):
+    question: str
+
+
+@app.post("/agent/chat")
+def chat_with_agent(request: AgentRequest):
+
+    answer = ask_agent(request.question)
+
+    return {
+        "question": request.question,
+        "answer": answer
     }
