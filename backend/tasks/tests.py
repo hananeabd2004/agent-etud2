@@ -1,5 +1,7 @@
 
 import tempfile
+import json
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -386,3 +388,142 @@ class TaskAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]["title"], "Ma mindmap")
+
+    # ==========================================
+    # 7. TESTS DU CHATBOT STUDYMATE
+    # ==========================================
+
+    @patch("tasks.views.urllib.request.urlopen")
+    def test_agent_chat_creates_conversation_and_saves_messages(
+        self, mock_urlopen
+    ):
+        mock_response = MagicMock()
+        mock_response.__enter__.return_value.read.return_value = (
+            json.dumps({
+                "answer": "Bonjour ! Je suis StudyMate."
+            }).encode("utf-8")
+        )
+
+        mock_urlopen.return_value = mock_response
+
+        data = {
+            "question": "Bonjour StudyMate"
+        }
+
+        response = self.client.post(
+            "/api/agent/chat/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("session_id", response.data)
+        self.assertEqual(
+            response.data["answer"],
+            "Bonjour ! Je suis StudyMate."
+        )
+
+        session = ChatSession.objects.get(
+            session_id=response.data["session_id"]
+        )
+
+        self.assertEqual(session.user, self.student1)
+
+        messages = ChatMessage.objects.filter(
+            session=session
+        ).order_by("id")
+
+        self.assertEqual(messages.count(), 2)
+
+        self.assertEqual(
+            messages[0].role,
+            ChatMessage.Role.USER
+        )
+        self.assertEqual(
+            messages[0].content,
+            "Bonjour StudyMate"
+        )
+
+        self.assertEqual(
+            messages[1].role,
+            ChatMessage.Role.ASSISTANT
+        )
+        self.assertEqual(
+            messages[1].content,
+            "Bonjour ! Je suis StudyMate."
+        )
+
+        mock_urlopen.assert_called_once()
+
+    @patch("tasks.views.urllib.request.urlopen")
+    def test_agent_chat_continues_own_conversation(
+        self, mock_urlopen
+    ):
+        mock_response = MagicMock()
+        mock_response.__enter__.return_value.read.return_value = (
+            json.dumps({
+                "answer": "La réponse de StudyMate."
+            }).encode("utf-8")
+        )
+
+        mock_urlopen.return_value = mock_response
+
+        data = {
+            "question": "Explique Python",
+            "session_id": str(self.session1.session_id)
+        }
+
+        response = self.client.post(
+            "/api/agent/chat/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        messages = ChatMessage.objects.filter(
+            session=self.session1
+        ).order_by("id")
+
+        self.assertEqual(messages.count(), 2)
+
+        self.assertEqual(
+            messages[0].content,
+            "Explique Python"
+        )
+
+        self.assertEqual(
+            messages[1].content,
+            "La réponse de StudyMate."
+        )
+
+        mock_urlopen.assert_called_once()
+
+    @patch("tasks.views.urllib.request.urlopen")
+    def test_agent_chat_cannot_use_another_student_conversation(
+        self, mock_urlopen
+    ):
+        data = {
+            "question": "Accéder à une conversation privée",
+            "session_id": str(self.session2.session_id)
+        }
+
+        response = self.client.post(
+            "/api/agent/chat/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND
+        )
+
+        mock_urlopen.assert_not_called()
+
+        self.assertEqual(
+            ChatMessage.objects.filter(
+                session=self.session2
+            ).count(),
+            0
+        )
