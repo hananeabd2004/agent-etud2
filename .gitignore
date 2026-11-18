@@ -1,5 +1,29 @@
+
+# Variables d'environnement et secrets
 .env
+.env.*
+!.env.example
+
+# Python
 __pycache__/
+*.py[cod]
 venv/
+.venv/
+
+# Bases de données locales
+*.sqlite3
+*.sqlite
+
+# Fichiers importés et générés
+backend/media/
+backend/uploads/
+
+# Node.js
 node_modules/
+
+# Données locales
 legacy/data/
+
+# Fichiers système
+.DS_Store
+Thumbs.db
