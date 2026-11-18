@@ -149,7 +149,16 @@ STATIC_URL = "static/"
 
 
 # ==========================================
-# 9. EMAIL
+# 9. STOCKAGE DES FICHIERS
+# ==========================================
+
+MEDIA_URL = "/media/"
+
+MEDIA_ROOT = BASE_DIR / "media"
+
+
+# ==========================================
+# 10. EMAIL
 # ==========================================
 
 MAILERS = {
@@ -157,3 +166,10 @@ MAILERS = {
         "BACKEND": "django.core.mail.backends.console.EmailBackend",
     },
 }
+
+
+# ==========================================
+# 11. CONFIGURATION DES CLES PRIMAIRES
+# ==========================================
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
