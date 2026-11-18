@@ -7,6 +7,7 @@ from .views import (
     ChatSessionListCreateAPIView,
     ChatSessionDetailAPIView,
     ChatMessageListCreateAPIView,
+    AgentChatAPIView,
     UploadedFileListCreateAPIView,
     UploadedFileDetailAPIView,
     GeneratedQuizListCreateAPIView,
@@ -14,7 +15,6 @@ from .views import (
     GeneratedMindMapListCreateAPIView,
     GeneratedMindMapDetailAPIView,
 )
-
 
 urlpatterns = [
     # Tâches
@@ -29,6 +29,9 @@ urlpatterns = [
         ChatMessageListCreateAPIView.as_view(),
         name="message-list-create"
     ),
+
+    # Agent IA
+    path("agent/chat/", AgentChatAPIView.as_view(), name="agent-chat"),
 
     # Fichiers importés
     path("files/", UploadedFileListCreateAPIView.as_view(), name="file-list-create"),
