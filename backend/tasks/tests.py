@@ -1,15 +1,27 @@
 
+import tempfile
+
 from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
+
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .models import Task, ChatSession, ChatMessage
+from .models import (
+    Task,
+    ChatSession,
+    ChatMessage,
+    UploadedFile,
+    GeneratedQuiz,
+    GeneratedMindMap,
+)
 
 
+@override_settings(MEDIA_ROOT=tempfile.gettempdir())
 class TaskAPITests(APITestCase):
 
     def setUp(self):
-        # Création de deux étudiants
         self.student1 = User.objects.create_user(
             username="etudiant1",
             password="test12345"
@@ -20,7 +32,7 @@ class TaskAPITests(APITestCase):
             password="test12345"
         )
 
-        # Création d'une tâche pour chaque étudiant
+        # Tâches
         self.task1 = Task.objects.create(
             user=self.student1,
             title="Réviser Python",
@@ -33,7 +45,7 @@ class TaskAPITests(APITestCase):
             description="Réviser Django REST Framework"
         )
 
-        # Création d'une conversation pour chaque étudiant
+        # Conversations
         self.session1 = ChatSession.objects.create(
             user=self.student1,
             title="Révision Python"
@@ -51,8 +63,6 @@ class TaskAPITests(APITestCase):
     # ==========================================
 
     def test_list_only_own_tasks(self):
-        """Un étudiant voit uniquement ses propres tâches."""
-
         response = self.client.get("/api/tasks/")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
@@ -60,8 +70,6 @@ class TaskAPITests(APITestCase):
         self.assertEqual(response.data[0]["title"], "Réviser Python")
 
     def test_create_task(self):
-        """Un étudiant peut créer une tâche."""
-
         data = {
             "title": "Apprendre PostgreSQL",
             "description": "Étudier les bases de données"
@@ -76,8 +84,6 @@ class TaskAPITests(APITestCase):
         self.assertEqual(task.user, self.student1)
 
     def test_retrieve_own_task(self):
-        """Un étudiant peut consulter sa propre tâche."""
-
         response = self.client.get(
             f"/api/tasks/{self.task1.id}/"
         )
@@ -85,8 +91,6 @@ class TaskAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
     def test_cannot_access_another_student_task(self):
-        """Un étudiant ne peut pas consulter la tâche d'un autre."""
-
         response = self.client.get(
             f"/api/tasks/{self.task2.id}/"
         )
@@ -94,8 +98,6 @@ class TaskAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_update_own_task(self):
-        """Un étudiant peut modifier sa propre tâche."""
-
         data = {"title": "Réviser Python et Django"}
 
         response = self.client.patch(
@@ -110,8 +112,6 @@ class TaskAPITests(APITestCase):
         self.assertEqual(self.task1.title, "Réviser Python et Django")
 
     def test_delete_own_task(self):
-        """Un étudiant peut supprimer sa propre tâche."""
-
         response = self.client.delete(
             f"/api/tasks/{self.task1.id}/"
         )
@@ -120,8 +120,6 @@ class TaskAPITests(APITestCase):
         self.assertFalse(Task.objects.filter(id=self.task1.id).exists())
 
     def test_cannot_delete_another_student_task(self):
-        """Un étudiant ne peut pas supprimer la tâche d'un autre."""
-
         response = self.client.delete(
             f"/api/tasks/{self.task2.id}/"
         )
@@ -134,23 +132,14 @@ class TaskAPITests(APITestCase):
     # ==========================================
 
     def test_list_only_own_conversations(self):
-        """Un étudiant voit uniquement ses propres conversations."""
-
         response = self.client.get("/api/conversations/")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
-        self.assertEqual(
-            response.data[0]["title"],
-            "Révision Python"
-        )
+        self.assertEqual(response.data[0]["title"], "Révision Python")
 
     def test_create_conversation(self):
-        """Un étudiant peut créer une conversation."""
-
-        data = {
-            "title": "Nouvelle révision"
-        }
+        data = {"title": "Nouvelle révision"}
 
         response = self.client.post(
             "/api/conversations/",
@@ -160,15 +149,10 @@ class TaskAPITests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
-        session = ChatSession.objects.get(
-            title="Nouvelle révision"
-        )
-
+        session = ChatSession.objects.get(title="Nouvelle révision")
         self.assertEqual(session.user, self.student1)
 
     def test_cannot_access_another_student_conversation(self):
-        """Un étudiant ne peut pas consulter la conversation d'un autre."""
-
         response = self.client.get(
             f"/api/conversations/{self.session2.id}/"
         )
@@ -176,8 +160,6 @@ class TaskAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_delete_own_conversation(self):
-        """Un étudiant peut supprimer sa propre conversation."""
-
         response = self.client.delete(
             f"/api/conversations/{self.session1.id}/"
         )
@@ -193,8 +175,6 @@ class TaskAPITests(APITestCase):
     # ==========================================
 
     def test_create_message(self):
-        """Un étudiant peut ajouter un message à sa conversation."""
-
         data = {
             "role": "user",
             "content": "Explique-moi les bases de Python."
@@ -216,8 +196,6 @@ class TaskAPITests(APITestCase):
         self.assertEqual(message.role, ChatMessage.Role.USER)
 
     def test_list_conversation_messages(self):
-        """Un étudiant peut consulter les messages de sa conversation."""
-
         ChatMessage.objects.create(
             session=self.session1,
             role=ChatMessage.Role.USER,
@@ -230,16 +208,181 @@ class TaskAPITests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
-        self.assertEqual(
-            response.data[0]["content"],
-            "Bonjour StudyMate"
-        )
+        self.assertEqual(response.data[0]["content"], "Bonjour StudyMate")
 
     def test_cannot_access_another_student_messages(self):
-        """Un étudiant ne peut pas consulter les messages d'un autre."""
-
         response = self.client.get(
             f"/api/conversations/{self.session2.session_id}/messages/"
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    # ==========================================
+    # 4. TESTS DES FICHIERS IMPORTES
+    # ==========================================
+
+    def create_uploaded_file(self, user, filename="cours.txt"):
+        uploaded_file = UploadedFile.objects.create(
+            user=user,
+            original_name=filename,
+            file_type="text/plain",
+            file=SimpleUploadedFile(
+                filename,
+                b"Contenu de test pour StudyMate",
+                content_type="text/plain"
+            )
+        )
+
+        self.addCleanup(uploaded_file.file.delete, save=False)
+        return uploaded_file
+
+    def test_upload_file(self):
+        file = SimpleUploadedFile(
+            "cours_python.txt",
+            b"Les bases de Python",
+            content_type="text/plain"
+        )
+
+        response = self.client.post(
+            "/api/files/",
+            {"file": file},
+            format="multipart"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        uploaded_file = UploadedFile.objects.get(
+            original_name="cours_python.txt"
+        )
+
+        self.addCleanup(uploaded_file.file.delete, save=False)
+
+        self.assertEqual(uploaded_file.user, self.student1)
+        self.assertEqual(uploaded_file.file_type, "text/plain")
+
+    def test_list_only_own_uploaded_files(self):
+        self.create_uploaded_file(self.student1, "mon_cours.txt")
+        self.create_uploaded_file(self.student2, "autre_cours.txt")
+
+        response = self.client.get("/api/files/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(
+            response.data[0]["original_name"],
+            "mon_cours.txt"
+        )
+
+    def test_cannot_access_another_student_file(self):
+        other_file = self.create_uploaded_file(
+            self.student2,
+            "fichier_prive.txt"
+        )
+
+        response = self.client.get(
+            f"/api/files/{other_file.id}/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    # ==========================================
+    # 5. TESTS DES QUIZ GENERES
+    # ==========================================
+
+    def test_create_quiz(self):
+        data = {
+            "title": "Quiz Python",
+            "content": {
+                "questions": [
+                    {
+                        "question": "Que signifie Python ?",
+                        "options": ["Langage", "Base de données"],
+                        "answer": "Langage"
+                    }
+                ]
+            },
+            "session": self.session1.id
+        }
+
+        response = self.client.post(
+            "/api/quizzes/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        quiz = GeneratedQuiz.objects.get(title="Quiz Python")
+        self.assertEqual(quiz.user, self.student1)
+        self.assertEqual(quiz.session, self.session1)
+
+    def test_cannot_use_another_student_file_for_quiz(self):
+        other_file = self.create_uploaded_file(
+            self.student2,
+            "cours_prive.txt"
+        )
+
+        data = {
+            "title": "Quiz interdit",
+            "content": {"questions": []},
+            "source_file": other_file.id
+        }
+
+        response = self.client.post(
+            "/api/quizzes/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST
+        )
+
+    # ==========================================
+    # 6. TESTS DES MINDMAPS GENERES
+    # ==========================================
+
+    def test_create_mindmap(self):
+        data = {
+            "title": "Mindmap Python",
+            "content": {
+                "central_topic": "Python",
+                "branches": ["Variables", "Fonctions", "Boucles"]
+            },
+            "session": self.session1.id
+        }
+
+        response = self.client.post(
+            "/api/mindmaps/",
+            data,
+            format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        mindmap = GeneratedMindMap.objects.get(
+            title="Mindmap Python"
+        )
+
+        self.assertEqual(mindmap.user, self.student1)
+        self.assertEqual(mindmap.session, self.session1)
+
+    def test_list_only_own_mindmaps(self):
+        GeneratedMindMap.objects.create(
+            user=self.student1,
+            title="Ma mindmap",
+            content={"topic": "Python"}
+        )
+
+        GeneratedMindMap.objects.create(
+            user=self.student2,
+            title="Mindmap privée",
+            content={"topic": "Django"}
+        )
+
+        response = self.client.get("/api/mindmaps/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["title"], "Ma mindmap")

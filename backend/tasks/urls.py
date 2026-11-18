@@ -7,46 +7,38 @@ from .views import (
     ChatSessionListCreateAPIView,
     ChatSessionDetailAPIView,
     ChatMessageListCreateAPIView,
+    UploadedFileListCreateAPIView,
+    UploadedFileDetailAPIView,
+    GeneratedQuizListCreateAPIView,
+    GeneratedQuizDetailAPIView,
+    GeneratedMindMapListCreateAPIView,
+    GeneratedMindMapDetailAPIView,
 )
 
+
 urlpatterns = [
-    # ==========================================
-    # TACHES
-    # ==========================================
+    # Tâches
+    path("tasks/", TaskListCreateAPIView.as_view(), name="task-list-create"),
+    path("tasks/<int:pk>/", TaskDetailAPIView.as_view(), name="task-detail"),
 
-    path(
-        "tasks/",
-        TaskListCreateAPIView.as_view(),
-        name="task-list-create"
-    ),
-    path(
-        "tasks/<int:pk>/",
-        TaskDetailAPIView.as_view(),
-        name="task-detail"
-    ),
-
-    # ==========================================
-    # CONVERSATIONS
-    # ==========================================
-
-    path(
-        "conversations/",
-        ChatSessionListCreateAPIView.as_view(),
-        name="conversation-list-create"
-    ),
-    path(
-        "conversations/<int:pk>/",
-        ChatSessionDetailAPIView.as_view(),
-        name="conversation-detail"
-    ),
-
-    # ==========================================
-    # MESSAGES
-    # ==========================================
-
+    # Conversations
+    path("conversations/", ChatSessionListCreateAPIView.as_view(), name="conversation-list-create"),
+    path("conversations/<int:pk>/", ChatSessionDetailAPIView.as_view(), name="conversation-detail"),
     path(
         "conversations/<uuid:session_id>/messages/",
         ChatMessageListCreateAPIView.as_view(),
         name="message-list-create"
     ),
+
+    # Fichiers importés
+    path("files/", UploadedFileListCreateAPIView.as_view(), name="file-list-create"),
+    path("files/<int:pk>/", UploadedFileDetailAPIView.as_view(), name="file-detail"),
+
+    # Quiz générés
+    path("quizzes/", GeneratedQuizListCreateAPIView.as_view(), name="quiz-list-create"),
+    path("quizzes/<int:pk>/", GeneratedQuizDetailAPIView.as_view(), name="quiz-detail"),
+
+    # Mindmaps générées
+    path("mindmaps/", GeneratedMindMapListCreateAPIView.as_view(), name="mindmap-list-create"),
+    path("mindmaps/<int:pk>/", GeneratedMindMapDetailAPIView.as_view(), name="mindmap-detail"),
 ]
