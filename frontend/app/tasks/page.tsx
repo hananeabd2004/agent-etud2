@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,42 +10,135 @@ import { Plus, Trash2, ListTodo } from "lucide-react";
 type Task = {
   id: number;
   title: string;
+  description: string;
   completed: boolean;
 };
 
 export default function TasksPage() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [newTask, setNewTask] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
-  function addTask() {
-    if (!newTask.trim()) return;
+  // Charger les tâches depuis Django
+  useEffect(() => {
+    async function loadTasks() {
+      try {
+        const response = await fetch("/api/tasks");
 
-    setTasks([
-      ...tasks,
-      {
-        id: Date.now(),
-        title: newTask.trim(),
-        completed: false,
-      },
-    ]);
+        const data = await response.json();
 
-    setNewTask("");
+        if (!response.ok) {
+          throw new Error(data.error || "Impossible de charger les tâches.");
+        }
+
+        setTasks(data);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Une erreur est survenue."
+        );
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadTasks();
+  }, []);
+
+  // Ajouter une tâche
+  async function addTask() {
+    if (!newTask.trim() || saving) return;
+
+    setSaving(true);
+    setError("");
+
+    try {
+      const response = await fetch("/api/tasks", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          title: newTask.trim(),
+          description: "",
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Impossible d'ajouter la tâche.");
+      }
+
+      setTasks((currentTasks) => [...currentTasks, data]);
+      setNewTask("");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Une erreur est survenue."
+      );
+    } finally {
+      setSaving(false);
+    }
   }
 
-  function toggleTask(id: number) {
-    setTasks((currentTasks) =>
-      currentTasks.map((task) =>
-        task.id === id
-          ? { ...task, completed: !task.completed }
-          : task
-      )
-    );
+  // Modifier l'état d'une tâche
+  async function toggleTask(id: number) {
+    const task = tasks.find((item) => item.id === id);
+
+    if (!task) return;
+
+    setError("");
+
+    try {
+      const response = await fetch(`/api/tasks/${id}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          completed: !task.completed,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Impossible de modifier la tâche.");
+      }
+
+      setTasks((currentTasks) =>
+        currentTasks.map((item) => (item.id === id ? data : item))
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Une erreur est survenue."
+      );
+    }
   }
 
-  function deleteTask(id: number) {
-    setTasks((currentTasks) =>
-      currentTasks.filter((task) => task.id !== id)
-    );
+  // Supprimer une tâche
+  async function deleteTask(id: number) {
+    setError("");
+
+    try {
+      const response = await fetch(`/api/tasks/${id}`, {
+        method: "DELETE",
+      });
+
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error || "Impossible de supprimer la tâche.");
+      }
+
+      setTasks((currentTasks) =>
+        currentTasks.filter((task) => task.id !== id)
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Une erreur est survenue."
+      );
+    }
   }
 
   const completedCount = tasks.filter((task) => task.completed).length;
@@ -91,9 +184,12 @@ export default function TasksPage() {
             }}
           />
 
-          <Button onClick={addTask} disabled={!newTask.trim()}>
+          <Button
+            onClick={addTask}
+            disabled={!newTask.trim() || saving}
+          >
             <Plus className="mr-2 h-4 w-4" />
-            Ajouter
+            {saving ? "Enregistrement..." : "Ajouter"}
           </Button>
         </div>
       </Card>
@@ -104,7 +200,17 @@ export default function TasksPage() {
           <h2 className="font-semibold">Ma liste de tâches</h2>
         </div>
 
-        {tasks.length === 0 ? (
+        {error && (
+          <p className="mb-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+            {error}
+          </p>
+        )}
+
+        {loading ? (
+          <p className="py-8 text-center text-sm text-muted-foreground">
+            Chargement des tâches...
+          </p>
+        ) : tasks.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">
             Aucune tâche pour le moment. Ajoute ta première tâche !
           </p>
