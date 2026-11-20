@@ -1,6 +1,8 @@
+
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { Providers } from "./providers";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -12,20 +14,25 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-// changer cette foncton pour qu'elle prenne en compte les props de layout
 export const metadata: Metadata = {
-  title: "Assistant Étudiant",
+  title: "StudyMate - Assistant étudiant",
   description:
     "Votre assistant intelligent pour organiser vos études, générer des quiz et créer des cartes mentales.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
     <html
-      lang="fr" //changer la langue en francais 
+      lang="fr"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <Providers>{children}</Providers>
+      </body>
     </html>
   );
 }

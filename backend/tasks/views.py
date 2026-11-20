@@ -6,9 +6,11 @@ import urllib.error
 import urllib.request
 
 from django.shortcuts import get_object_or_404
+from django.http import StreamingHttpResponse
 
 from rest_framework import generics, permissions, status
 from rest_framework.views import APIView
+from rest_framework.renderers import BaseRenderer
 from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser
 
@@ -100,6 +102,238 @@ class ChatMessageListCreateAPIView(generics.ListCreateAPIView):
         session = self.get_session()
         serializer.save(session=session)
         session.save(update_fields=["updated_at"])
+
+
+class ServerSentEventRenderer(BaseRenderer):
+    """Renderer minimal pour autoriser Accept: text/event-stream dans DRF."""
+
+    media_type = "text/event-stream"
+    format = "sse"
+    charset = "utf-8"
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        if data is None:
+            return b""
+        return json.dumps(data, ensure_ascii=False).encode("utf-8")
+
+
+# ==========================================
+# 4. CONNEXION DE DJANGO A FASTAPI - AG-UI
+# ==========================================
+
+class AgentAGUIAPIView(APIView):
+    """Proxy authentifie qui relaie le flux SSE AG-UI de FastAPI."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    renderer_classes = [ServerSentEventRenderer]
+
+    @staticmethod
+    def extract_message_text(content):
+        """Convertit le contenu d'un message AG-UI en texte exploitable."""
+        if isinstance(content, str):
+            return content.strip()
+
+        if isinstance(content, list):
+            text_parts = []
+            for item in content:
+                if isinstance(item, str):
+                    text_parts.append(item)
+                elif isinstance(item, dict):
+                    text_value = item.get("text")
+                    if isinstance(text_value, str):
+                        text_parts.append(text_value)
+            return "\n".join(part for part in text_parts if part).strip()
+
+        return ""
+
+    def post(self, request):
+        if not isinstance(request.data, dict):
+            return Response(
+                {"error": "Le corps de la requête doit être un objet JSON."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        messages = request.data.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return Response(
+                {"error": "La liste des messages AG-UI est obligatoire."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # On récupère le dernier message utilisateur pour l'historique Django.
+        user_message = None
+        for message in reversed(messages):
+            if isinstance(message, dict) and message.get("role") == "user":
+                user_message = self.extract_message_text(message.get("content"))
+                break
+
+        if not user_message:
+            return Response(
+                {"error": "Aucun message utilisateur exploitable n'a été fourni."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Le threadId AG-UI est aussi l'identifiant UUID de ChatSession.
+        raw_thread_id = request.data.get("threadId")
+        created_session = False
+
+        if raw_thread_id:
+            try:
+                session_uuid = uuid.UUID(str(raw_thread_id))
+            except (ValueError, TypeError, AttributeError):
+                return Response(
+                    {"error": "L'identifiant threadId doit être un UUID valide."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            session = ChatSession.objects.filter(
+                session_id=session_uuid,
+                user=request.user
+            ).first()
+
+            if session is None:
+                # Ne pas permettre de réutiliser la conversation d'un autre utilisateur.
+                if ChatSession.objects.filter(session_id=session_uuid).exists():
+                    return Response(
+                        {"error": "Conversation introuvable."},
+                        status=status.HTTP_404_NOT_FOUND
+                    )
+
+                session = ChatSession.objects.create(
+                    user=request.user,
+                    session_id=session_uuid,
+                    title=user_message[:60]
+                )
+                created_session = True
+        else:
+            session = ChatSession.objects.create(
+                user=request.user,
+                title=user_message[:60]
+            )
+            session_uuid = session.session_id
+            created_session = True
+
+        # Le backend LangGraph reçoit toujours le threadId lié à la session Django.
+        payload = dict(request.data)
+        payload["threadId"] = str(session.session_id)
+        if not isinstance(payload.get("runId"), str) or not payload["runId"].strip():
+            payload["runId"] = str(uuid.uuid4())
+
+        agent_url = os.getenv(
+            "AGENT_SERVICE_URL",
+            "http://127.0.0.1:8000"
+        ).rstrip("/") + "/agent/ag-ui"
+
+        agent_request = urllib.request.Request(
+            agent_url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "text/event-stream"
+            },
+            method="POST"
+        )
+
+        try:
+            upstream_response = urllib.request.urlopen(
+                agent_request,
+                timeout=180
+            )
+        except urllib.error.HTTPError as error:
+            if created_session:
+                session.delete()
+            try:
+                error_detail = error.read().decode("utf-8", errors="replace")
+            except Exception:
+                error_detail = ""
+            return Response(
+                {
+                    "error": "Le service AG-UI a refusé la requête.",
+                    "details": error_detail[:1000]
+                },
+                status=status.HTTP_502_BAD_GATEWAY
+            )
+        except (urllib.error.URLError, TimeoutError, OSError):
+            if created_session:
+                session.delete()
+            return Response(
+                {"error": "Impossible de contacter le service AG-UI FastAPI."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+
+        # Le message utilisateur est enregistré seulement après l'ouverture du flux amont.
+        ChatMessage.objects.create(
+            session=session,
+            role=ChatMessage.Role.USER,
+            content=user_message
+        )
+        session.save(update_fields=["updated_at"])
+
+        def stream_events():
+            assistant_parts = []
+            event_data_lines = []
+            assistant_saved = False
+
+            def process_event_data():
+                nonlocal assistant_saved
+                if not event_data_lines:
+                    return
+
+                raw_data = "\n".join(event_data_lines)
+                try:
+                    event = json.loads(raw_data)
+                except (json.JSONDecodeError, TypeError):
+                    return
+
+                if not isinstance(event, dict):
+                    return
+
+                event_type = event.get("type")
+                if event_type == "TEXT_MESSAGE_CONTENT":
+                    delta = event.get("delta")
+                    if isinstance(delta, str):
+                        assistant_parts.append(delta)
+                elif event_type == "TEXT_MESSAGE_CHUNK":
+                    delta = event.get("delta")
+                    if isinstance(delta, str):
+                        assistant_parts.append(delta)
+                elif event_type == "RUN_FINISHED" and not assistant_saved:
+                    answer = "".join(assistant_parts).strip()
+                    if answer:
+                        ChatMessage.objects.create(
+                            session=session,
+                            role=ChatMessage.Role.ASSISTANT,
+                            content=answer
+                        )
+                        session.save(update_fields=["updated_at"])
+                    assistant_saved = True
+
+            try:
+                for line in upstream_response:
+                    # Le protocole AG-UI transporte les événements sous forme SSE.
+                    if line in (b"\n", b"\r\n"):
+                        process_event_data()
+                        event_data_lines.clear()
+                    elif line.startswith(b"data:"):
+                        data_line = line[5:].decode("utf-8", errors="replace")
+                        event_data_lines.append(data_line[1:] if data_line.startswith(" ") else data_line)
+
+                    # Relayer chaque ligne sans la transformer.
+                    yield line
+
+                # Traiter le dernier événement si le flux ne finit pas par une ligne vide.
+                process_event_data()
+            finally:
+                upstream_response.close()
+
+        streaming_response = StreamingHttpResponse(
+            streaming_content=stream_events(),
+            content_type="text/event-stream",
+            status=status.HTTP_200_OK
+        )
+        streaming_response["Cache-Control"] = "no-cache"
+        streaming_response["X-Accel-Buffering"] = "no"
+        return streaming_response
 
 
 # ==========================================

@@ -1,0 +1,25 @@
+
+fastapi
+uvicorn
+python-multipart
+pydantic
+python-dotenv
+
+langchain
+langchain-core
+langchain-groq
+langgraph
+
+pypdf
+python-docx
+python-pptx
+
+# AG-UI
+ag-ui-langgraph==0.0.47
+ag-ui-a2ui-toolkit==0.0.6
+ag-ui-protocol==1.0.0
+
+# Persistance LangGraph avec PostgreSQL
+langgraph-checkpoint-postgres==3.2.1
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3

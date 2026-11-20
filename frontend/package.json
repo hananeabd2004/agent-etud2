@@ -9,6 +9,8 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@copilotkit/react-core": "^1.90.0",
+    "@copilotkit/runtime": "^1.90.0",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.74.0",

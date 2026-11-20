@@ -1,6 +1,10 @@
 
+import os
 from io import BytesIO
 from pathlib import Path
+from contextlib import asynccontextmanager
+
+from dotenv import load_dotenv
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,18 +14,119 @@ from pypdf import PdfReader
 from docx import Document
 from pptx import Presentation
 
-from agent import ask_agent, generate_quiz
+from psycopg.conninfo import make_conninfo
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
+
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+from ag_ui_langgraph import (
+    LangGraphAgent,
+    add_langgraph_fastapi_endpoint,
+)
+
+from agent import create_agent, ask_agent, generate_quiz
+
+
+# ==========================================
+# 1. CONFIGURATION
+# ==========================================
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+load_dotenv(PROJECT_ROOT / ".env")
+
+
+# ==========================================
+# 2. CHECKPOINTER POSTGRESQL ASYNCHRONE
+# ==========================================
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+
+    postgres_password = os.getenv("POSTGRES_PASSWORD")
+
+    if not postgres_password:
+        raise RuntimeError(
+            "POSTGRES_PASSWORD est absent du fichier .env"
+        )
+
+    connection_string = make_conninfo(
+        host=os.getenv("POSTGRES_HOST", "127.0.0.1"),
+        port=os.getenv("POSTGRES_PORT", "5432"),
+        dbname=os.getenv("POSTGRES_DB", "studymate_db"),
+        user=os.getenv("POSTGRES_USER", "postgres"),
+        password=postgres_password,
+    )
+
+    pool = AsyncConnectionPool(
+        conninfo=connection_string,
+        min_size=1,
+        max_size=10,
+        kwargs={
+            "autocommit": True,
+            "row_factory": dict_row,
+            "prepare_threshold": 0,
+        },
+        open=False,
+    )
+
+    try:
+        # Ouvrir le pool PostgreSQL asynchrone
+        await pool.open(wait=True)
+
+        # Créer le checkpointer asynchrone
+        checkpointer = AsyncPostgresSaver(pool)
+
+        # Initialiser les tables du checkpointer
+        await checkpointer.setup()
+
+        # Compiler le graphe avec le checkpointer PostgreSQL
+        langgraph_graph = create_agent(
+            checkpointer=checkpointer
+        )
+
+        # Créer l'agent AG-UI
+        agui_agent = LangGraphAgent(
+            name="studymate",
+            graph=langgraph_graph,
+            description="Agent IA StudyMate pour accompagner les étudiants."
+        )
+
+        # Enregistrer le endpoint AG-UI
+        add_langgraph_fastapi_endpoint(
+            app,
+            agui_agent,
+            path="/agent/ag-ui"
+        )
+
+        # Conserver les objets pendant toute la durée du serveur
+        app.state.postgres_pool = pool
+        app.state.checkpointer = checkpointer
+        app.state.langgraph_graph = langgraph_graph
+        app.state.agui_agent = agui_agent
+
+        print("Connexion PostgreSQL asynchrone du checkpointer réussie.")
+        print("Agent AG-UI StudyMate initialisé.")
+
+        yield
+
+    finally:
+        # Fermer proprement le pool PostgreSQL
+        await pool.close()
+        print("Pool PostgreSQL du checkpointer fermé.")
 
 
 app = FastAPI(
     title="StudyMate API",
     description="Backend de l'application Assistant Étudiant avec agent IA",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan
 )
 
 
 # ==========================================
-# CONFIGURATION CORS
+# 3. CONFIGURATION CORS
 # ==========================================
 
 app.add_middleware(
@@ -34,7 +139,7 @@ app.add_middleware(
 
 
 # ==========================================
-# 1. COMPTEUR FASTAPI
+# 4. COMPTEUR FASTAPI
 # ==========================================
 
 counter = 0
@@ -77,7 +182,7 @@ def decrement_counter():
 
 
 # ==========================================
-# 2. AGENT IA STUDYMATE - CHAT
+# 5. AGENT IA STUDYMATE - CHAT CLASSIQUE
 # ==========================================
 
 class AgentRequest(BaseModel):
@@ -86,6 +191,7 @@ class AgentRequest(BaseModel):
 
 @app.post("/agent/chat")
 def chat_with_agent(request: AgentRequest):
+
     answer = ask_agent(request.question)
 
     return {
@@ -95,10 +201,11 @@ def chat_with_agent(request: AgentRequest):
 
 
 # ==========================================
-# 3. EXTRACTION DU TEXTE DES DOCUMENTS
+# 6. EXTRACTION DU TEXTE DES DOCUMENTS
 # ==========================================
 
 def extract_text_from_file(filename: str, file_content: bytes) -> str:
+
     extension = Path(filename).suffix.lower()
 
     try:
@@ -152,7 +259,7 @@ def extract_text_from_file(filename: str, file_content: bytes) -> str:
 
 
 # ==========================================
-# 4. GENERATION DE QUIZ AVEC L'IA
+# 7. GENERATION DE QUIZ AVEC L'IA
 # ==========================================
 
 class QuizRequest(BaseModel):
@@ -163,6 +270,7 @@ class QuizRequest(BaseModel):
 
 @app.post("/agent/quiz")
 def create_quiz(request: QuizRequest):
+
     try:
         quiz = generate_quiz(
             content=request.content,
@@ -186,7 +294,7 @@ def create_quiz(request: QuizRequest):
 
 
 # ==========================================
-# 5. GENERATION DE QUIZ DEPUIS UN FICHIER
+# 8. GENERATION DE QUIZ DEPUIS UN FICHIER
 # ==========================================
 
 @app.post("/agent/quiz/file")
@@ -195,6 +303,7 @@ async def create_quiz_from_file(
     question_count: int = Form(default=10, ge=1, le=30),
     question_type: str = Form(default="mixte")
 ):
+
     allowed_extensions = {".pdf", ".docx", ".pptx", ".txt"}
 
     if not file.filename:

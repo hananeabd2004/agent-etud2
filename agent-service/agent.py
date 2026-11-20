@@ -122,11 +122,30 @@ workflow.add_conditional_edges(
 
 workflow.add_edge("tools", "llm")
 
-agent = workflow.compile()
+
+# ==========================================
+# 7. COMPILATION DU GRAPHE
+# ==========================================
+
+def create_agent(checkpointer=None):
+    """
+    Crée le graphe StudyMate.
+
+    Sans checkpointer : utilisation classique.
+    Avec checkpointer : persistance PostgreSQL pour AG-UI.
+    """
+
+    return workflow.compile(
+        checkpointer=checkpointer
+    )
+
+
+# Graphe classique conservé pour l'endpoint /agent/chat
+agent = create_agent()
 
 
 # ==========================================
-# 7. FONCTION POUR INTERROGER L'AGENT
+# 8. FONCTION POUR INTERROGER L'AGENT
 # ==========================================
 
 def ask_agent(question: str) -> str:
@@ -141,7 +160,7 @@ def ask_agent(question: str) -> str:
 
 
 # ==========================================
-# 8. GENERATION DE QUIZ AVEC GROQ
+# 9. GENERATION DE QUIZ AVEC GROQ
 # ==========================================
 
 def generate_quiz(
@@ -340,7 +359,7 @@ Cours à utiliser :
 
 
 # ==========================================
-# 9. TEST ET VERIFICATION DES TOOLS
+# 10. TEST ET VERIFICATION DES TOOLS
 # ==========================================
 
 if __name__ == "__main__":
