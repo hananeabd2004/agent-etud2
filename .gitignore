@@ -27,3 +27,7 @@ legacy/data/
 # Fichiers système
 .DS_Store
 Thumbs.db
+
+agent-service.zip
+backend.zip
+frontend.zip
