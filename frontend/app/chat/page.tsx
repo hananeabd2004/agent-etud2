@@ -2,9 +2,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
+
 import {
   Send,
   Bot,
@@ -27,6 +31,11 @@ type ChatSession = {
   title: string;
   updated_at: string;
 };
+
+// Corrige les caractères Markdown échappés par l'agent.
+function normalizeMarkdown(content: string) {
+  return content.replace(/\\([*_~#>|`\-])/g, "$1");
+}
 
 export default function ChatPage() {
   const [message, setMessage] = useState("");
@@ -304,13 +313,69 @@ export default function ChatPage() {
                 )}
 
                 <div
-                  className={`max-w-[75%] whitespace-pre-wrap rounded-lg px-4 py-2 ${
+                  className={`max-w-[85%] rounded-lg px-4 py-3 ${
                     msg.role === "user"
-                      ? "bg-primary text-primary-foreground"
+                      ? "whitespace-pre-wrap bg-primary text-primary-foreground"
                       : "bg-muted text-foreground"
                   }`}
                 >
-                  {msg.content}
+                  {msg.role === "user" ? (
+                    msg.content
+                  ) : (
+                    <div
+                      className="
+                        break-words text-sm leading-7
+                        [&_h1]:mb-3 [&_h1]:mt-4 [&_h1]:text-xl [&_h1]:font-bold
+                        [&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-lg [&_h2]:font-semibold
+                        [&_h3]:mb-2 [&_h3]:mt-3 [&_h3]:font-semibold
+                        [&_p]:my-2
+                        [&_strong]:font-bold
+                        [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-6
+                        [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-6
+                        [&_li]:my-1
+                        [&_blockquote]:my-3 [&_blockquote]:border-l-4 [&_blockquote]:pl-3 [&_blockquote]:italic
+                        [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-slate-900 [&_pre]:p-3 [&_pre]:text-slate-100
+                        [&_code]:rounded [&_code]:bg-background/70 [&_code]:px-1 [&_code]:font-mono [&_code]:text-sm
+                        [&_pre_code]:bg-transparent [&_pre_code]:p-0
+                        [&_hr]:my-4
+                      "
+                    >
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        components={{
+                          a: ({ href, children }) => (
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-blue-600 underline"
+                            >
+                              {children}
+                            </a>
+                          ),
+                          table: ({ children }) => (
+                            <div className="my-3 overflow-x-auto">
+                              <table className="w-full border-collapse text-left text-sm">
+                                {children}
+                              </table>
+                            </div>
+                          ),
+                          th: ({ children }) => (
+                            <th className="border px-3 py-2 font-semibold">
+                              {children}
+                            </th>
+                          ),
+                          td: ({ children }) => (
+                            <td className="border px-3 py-2">
+                              {children}
+                            </td>
+                          ),
+                        }}
+                      >
+                        {normalizeMarkdown(msg.content)}
+                      </ReactMarkdown>
+                    </div>
+                  )}
                 </div>
 
                 {msg.role === "user" && (
