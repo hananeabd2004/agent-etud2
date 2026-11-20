@@ -103,7 +103,7 @@ class ChatMessageListCreateAPIView(generics.ListCreateAPIView):
 
 
 # ==========================================
-# 4. CONNEXION DE DJANGO A FASTAPI
+# 4. CONNEXION DE DJANGO A FASTAPI - CHAT
 # ==========================================
 
 class AgentChatAPIView(APIView):
@@ -121,7 +121,6 @@ class AgentChatAPIView(APIView):
 
         question = question.strip()
 
-        # Vérifier la conversation existante si un session_id est fourni
         raw_session_id = request.data.get("session_id")
         session = None
 
@@ -145,7 +144,6 @@ class AgentChatAPIView(APIView):
                     status=status.HTTP_404_NOT_FOUND
                 )
 
-        # Appeler le service FastAPI
         agent_url = os.getenv(
             "AGENT_SERVICE_URL",
             "http://127.0.0.1:8000"
@@ -191,14 +189,12 @@ class AgentChatAPIView(APIView):
                 status=status.HTTP_502_BAD_GATEWAY
             )
 
-        # Créer une nouvelle conversation si nécessaire
         if session is None:
             session = ChatSession.objects.create(
                 user=request.user,
                 title=question[:60]
             )
 
-        # Enregistrer les deux messages dans PostgreSQL
         ChatMessage.objects.create(
             session=session,
             role=ChatMessage.Role.USER,
@@ -248,7 +244,113 @@ class UploadedFileDetailAPIView(generics.RetrieveDestroyAPIView):
 
 
 # ==========================================
-# 6. GESTION DES QUIZ GENERES
+# 6. GENERATION DE QUIZ AVEC FASTAPI
+# ==========================================
+
+class AgentQuizAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+
+        content = request.data.get("content")
+        question_count = request.data.get("question_count", 10)
+        question_type = request.data.get("question_type", "mixte")
+
+        if not isinstance(content, str) or not content.strip():
+            return Response(
+                {"error": "Le contenu du cours est obligatoire."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            question_count = int(question_count)
+        except (ValueError, TypeError):
+            return Response(
+                {"error": "Le nombre de questions doit être un entier."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if question_count < 1 or question_count > 30:
+            return Response(
+                {"error": "Le nombre de questions doit être entre 1 et 30."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if question_type not in ["qcm", "multiple", "vrai-faux", "mixte"]:
+            return Response(
+                {"error": "Le type de questions est invalide."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        agent_url = os.getenv(
+            "AGENT_SERVICE_URL",
+            "http://127.0.0.1:8000"
+        ).rstrip("/") + "/agent/quiz"
+
+        payload = json.dumps({
+            "content": content.strip(),
+            "question_count": question_count,
+            "question_type": question_type
+        }).encode("utf-8")
+
+        agent_request = urllib.request.Request(
+            agent_url,
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+
+        try:
+            with urllib.request.urlopen(
+                agent_request,
+                timeout=120
+            ) as response:
+                quiz_data = json.loads(
+                    response.read().decode("utf-8")
+                )
+
+        except urllib.error.HTTPError as error:
+            return Response(
+                {"error": "Le service IA a refusé la génération du quiz."},
+                status=status.HTTP_502_BAD_GATEWAY
+            )
+
+        except (urllib.error.URLError, TimeoutError):
+            return Response(
+                {"error": "Impossible de contacter le service FastAPI."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+
+        except (json.JSONDecodeError, TypeError):
+            return Response(
+                {"error": "Réponse invalide du service IA."},
+                status=status.HTTP_502_BAD_GATEWAY
+            )
+
+        if (
+            not isinstance(quiz_data, dict)
+            or not isinstance(quiz_data.get("questions"), list)
+            or not quiz_data["questions"]
+        ):
+            return Response(
+                {"error": "Le service IA n'a pas retourné un quiz valide."},
+                status=status.HTTP_502_BAD_GATEWAY
+            )
+
+        quiz = GeneratedQuiz.objects.create(
+            user=request.user,
+            title=quiz_data.get("title", "Nouveau quiz"),
+            content=quiz_data
+        )
+
+        return Response(
+            GeneratedQuizSerializer(quiz).data,
+            status=status.HTTP_201_CREATED
+        )
+
+
+# ==========================================
+# 7. GESTION DES QUIZ GENERES
 # ==========================================
 
 class GeneratedQuizListCreateAPIView(generics.ListCreateAPIView):
@@ -270,9 +372,8 @@ class GeneratedQuizDetailAPIView(generics.RetrieveDestroyAPIView):
         return GeneratedQuiz.objects.filter(user=self.request.user)
 
 
-
 # ==========================================
-# 7. GESTION DES MINDMAPS GENERES
+# 8. GESTION DES MINDMAPS GENERES
 # ==========================================
 
 class GeneratedMindMapListCreateAPIView(generics.ListCreateAPIView):

@@ -1,9 +1,9 @@
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from agent import ask_agent
+from agent import ask_agent, generate_quiz
 
 
 app = FastAPI(
@@ -67,7 +67,7 @@ def decrement_counter():
 
 
 # ==========================================
-# 2. AGENT IA STUDYMATE
+# 2. AGENT IA STUDYMATE - CHAT
 # ==========================================
 
 class AgentRequest(BaseModel):
@@ -83,3 +83,38 @@ def chat_with_agent(request: AgentRequest):
         "question": request.question,
         "answer": answer
     }
+
+
+# ==========================================
+# 3. GENERATION DE QUIZ AVEC L'IA
+# ==========================================
+
+class QuizRequest(BaseModel):
+    content: str = Field(min_length=1)
+    question_count: int = Field(default=10, ge=1, le=30)
+    question_type: str = "mixte"
+
+
+@app.post("/agent/quiz")
+def create_quiz(request: QuizRequest):
+
+    try:
+        quiz = generate_quiz(
+            content=request.content,
+            question_count=request.question_count,
+            question_type=request.question_type
+        )
+
+        return quiz
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail="Erreur lors de la génération du quiz."
+        )

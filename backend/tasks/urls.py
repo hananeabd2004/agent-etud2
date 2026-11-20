@@ -8,6 +8,7 @@ from .views import (
     ChatSessionDetailAPIView,
     ChatMessageListCreateAPIView,
     AgentChatAPIView,
+    AgentQuizAPIView,
     UploadedFileListCreateAPIView,
     UploadedFileDetailAPIView,
     GeneratedQuizListCreateAPIView,
@@ -32,6 +33,7 @@ urlpatterns = [
 
     # Agent IA
     path("agent/chat/", AgentChatAPIView.as_view(), name="agent-chat"),
+    path("agent/quiz/", AgentQuizAPIView.as_view(), name="agent-quiz"),
 
     # Fichiers importés
     path("files/", UploadedFileListCreateAPIView.as_view(), name="file-list-create"),
