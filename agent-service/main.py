@@ -1,7 +1,14 @@
 
-from fastapi import FastAPI, HTTPException
+from io import BytesIO
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
+from pypdf import PdfReader
+from docx import Document
+from pptx import Presentation
 
 from agent import ask_agent, generate_quiz
 
@@ -13,7 +20,10 @@ app = FastAPI(
 )
 
 
-# Autoriser la communication avec Next.js
+# ==========================================
+# CONFIGURATION CORS
+# ==========================================
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000"],
@@ -76,7 +86,6 @@ class AgentRequest(BaseModel):
 
 @app.post("/agent/chat")
 def chat_with_agent(request: AgentRequest):
-
     answer = ask_agent(request.question)
 
     return {
@@ -86,7 +95,64 @@ def chat_with_agent(request: AgentRequest):
 
 
 # ==========================================
-# 3. GENERATION DE QUIZ AVEC L'IA
+# 3. EXTRACTION DU TEXTE DES DOCUMENTS
+# ==========================================
+
+def extract_text_from_file(filename: str, file_content: bytes) -> str:
+    extension = Path(filename).suffix.lower()
+
+    try:
+        if extension == ".txt":
+            return file_content.decode("utf-8-sig")
+
+        elif extension == ".pdf":
+            reader = PdfReader(BytesIO(file_content))
+
+            pages_text = []
+
+            for page in reader.pages:
+                pages_text.append(page.extract_text() or "")
+
+            return "\n".join(pages_text)
+
+        elif extension == ".docx":
+            document = Document(BytesIO(file_content))
+
+            paragraphs = [
+                paragraph.text
+                for paragraph in document.paragraphs
+            ]
+
+            return "\n".join(paragraphs)
+
+        elif extension == ".pptx":
+            presentation = Presentation(BytesIO(file_content))
+
+            slides_text = []
+
+            for slide in presentation.slides:
+                for shape in slide.shapes:
+                    if hasattr(shape, "text"):
+                        slides_text.append(shape.text)
+
+            return "\n".join(slides_text)
+
+        else:
+            raise ValueError(
+                "Format non pris en charge. Utilisez PDF, DOCX, PPTX ou TXT."
+            )
+
+    except ValueError:
+        raise
+
+    except Exception:
+        raise ValueError(
+            "Impossible de lire ce document. Vérifiez son format et son contenu."
+        )
+
+
+# ==========================================
+# 4. GENERATION DE QUIZ AVEC L'IA
 # ==========================================
 
 class QuizRequest(BaseModel):
@@ -97,7 +163,6 @@ class QuizRequest(BaseModel):
 
 @app.post("/agent/quiz")
 def create_quiz(request: QuizRequest):
-
     try:
         quiz = generate_quiz(
             content=request.content,
@@ -113,8 +178,90 @@ def create_quiz(request: QuizRequest):
             detail=str(error)
         )
 
-    except Exception as error:
+    except Exception:
         raise HTTPException(
             status_code=500,
             detail="Erreur lors de la génération du quiz."
         )
+
+
+# ==========================================
+# 5. GENERATION DE QUIZ DEPUIS UN FICHIER
+# ==========================================
+
+@app.post("/agent/quiz/file")
+async def create_quiz_from_file(
+    file: UploadFile = File(...),
+    question_count: int = Form(default=10, ge=1, le=30),
+    question_type: str = Form(default="mixte")
+):
+    allowed_extensions = {".pdf", ".docx", ".pptx", ".txt"}
+
+    if not file.filename:
+        raise HTTPException(
+            status_code=400,
+            detail="Aucun fichier sélectionné."
+        )
+
+    extension = Path(file.filename).suffix.lower()
+
+    if extension not in allowed_extensions:
+        raise HTTPException(
+            status_code=400,
+            detail="Format non accepté. Utilisez PDF, DOCX, PPTX ou TXT."
+        )
+
+    try:
+        file_content = await file.read()
+
+        if not file_content:
+            raise HTTPException(
+                status_code=400,
+                detail="Le fichier est vide."
+            )
+
+        if len(file_content) > 10 * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail="Le fichier dépasse la taille maximale de 10 Mo."
+            )
+
+        extracted_text = extract_text_from_file(
+            file.filename,
+            file_content
+        )
+
+        if not extracted_text.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="Aucun texte n'a été trouvé dans ce document."
+            )
+
+        quiz = generate_quiz(
+            content=extracted_text,
+            question_count=question_count,
+            question_type=question_type
+        )
+
+        return {
+            **quiz,
+            "source_file": file.filename
+        }
+
+    except HTTPException:
+        raise
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Erreur lors de la lecture du fichier ou de la génération du quiz."
+        )
+
+    finally:
+        await file.close()

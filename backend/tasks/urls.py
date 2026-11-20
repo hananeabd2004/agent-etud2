@@ -15,6 +15,7 @@ from .views import (
     GeneratedQuizDetailAPIView,
     GeneratedMindMapListCreateAPIView,
     GeneratedMindMapDetailAPIView,
+    AgentQuizFileAPIView,
 )
 
 urlpatterns = [
@@ -34,6 +35,7 @@ urlpatterns = [
     # Agent IA
     path("agent/chat/", AgentChatAPIView.as_view(), name="agent-chat"),
     path("agent/quiz/", AgentQuizAPIView.as_view(), name="agent-quiz"),
+    path("agent/quiz/file/", AgentQuizFileAPIView.as_view(), name="agent-quiz-file"),
 
     # Fichiers importés
     path("files/", UploadedFileListCreateAPIView.as_view(), name="file-list-create"),

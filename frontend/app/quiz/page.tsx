@@ -19,7 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-const acceptedFormats = ".pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg";
+const acceptedFormats = ".pdf,.docx,.pptx,.txt";
 
 type QuizQuestion = {
   question: string;
@@ -57,16 +57,15 @@ export default function QuizPage() {
     if (selectedFile) {
       setFile(selectedFile);
       setMessage("");
+      setQuiz(null);
+      setSelectedAnswers({});
+      setSubmitted(false);
     }
   }
 
   async function handleGenerate() {
-    if (!text.trim()) {
-      setMessage(
-        file
-          ? "Le traitement des fichiers sera ajouté dans une prochaine étape. Pour le moment, collez le contenu du cours dans la zone de texte."
-          : "Veuillez saisir le contenu de votre cours."
-      );
+    if (!file && !text.trim()) {
+      setMessage("Veuillez saisir le contenu de votre cours ou importer un fichier.");
       return;
     }
 
@@ -84,17 +83,32 @@ export default function QuizPage() {
     setSubmitted(false);
 
     try {
-      const response = await fetch("/api/agent/quiz", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          content: text,
-          question_count: count,
-          question_type: questionType,
-        }),
-      });
+      let response: Response;
+
+      if (file) {
+        const formData = new FormData();
+
+        formData.append("file", file);
+        formData.append("question_count", String(count));
+        formData.append("question_type", questionType);
+
+        response = await fetch("/api/agent/quiz/file", {
+          method: "POST",
+          body: formData,
+        });
+      } else {
+        response = await fetch("/api/agent/quiz", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            content: text,
+            question_count: count,
+            question_type: questionType,
+          }),
+        });
+      }
 
       const data = await response.json();
 
@@ -145,10 +159,7 @@ export default function QuizPage() {
 
   function getCorrectOptions(question: QuizQuestion): string[] {
     const rawAnswer = question.correct_answer;
-
-    const answers = Array.isArray(rawAnswer)
-      ? rawAnswer
-      : [rawAnswer];
+    const answers = Array.isArray(rawAnswer) ? rawAnswer : [rawAnswer];
 
     return answers
       .map((answer) => {
@@ -187,9 +198,11 @@ export default function QuizPage() {
   }
 
   function isMultipleQuestion(question: QuizQuestion): boolean {
-    return question.type === "multiple" ||
+    return (
+      question.type === "multiple" ||
       (Array.isArray(question.correct_answer) &&
-        question.correct_answer.length > 1);
+        question.correct_answer.length > 1)
+    );
   }
 
   function handleSelectAnswer(
@@ -270,6 +283,11 @@ export default function QuizPage() {
     setMessage("");
   }
 
+  function removeFile() {
+    setFile(null);
+    setMessage("");
+  }
+
   return (
     <div className="space-y-8 p-6">
       <div className="flex items-center gap-3">
@@ -327,7 +345,7 @@ export default function QuizPage() {
                 </span>
 
                 <span className="mt-1 text-xs text-gray-500">
-                  PDF, DOCX, PPTX, TXT, PNG, JPG, JPEG
+                  PDF, DOCX, PPTX, TXT
                 </span>
 
                 <input
@@ -347,7 +365,7 @@ export default function QuizPage() {
 
                   <button
                     type="button"
-                    onClick={() => setFile(null)}
+                    onClick={removeFile}
                     className="text-gray-500 hover:text-red-600"
                     aria-label="Supprimer le fichier"
                   >
@@ -627,12 +645,10 @@ export default function QuizPage() {
                 <Button
                   onClick={handleSubmitQuiz}
                   className="w-full"
-                  disabled={
-                    questions.some(
-                      (_, index) =>
-                        (selectedAnswers[index] ?? []).length === 0
-                    )
-                  }
+                  disabled={questions.some(
+                    (_, index) =>
+                      (selectedAnswers[index] ?? []).length === 0
+                  )}
                 >
                   Terminer et corriger
                 </Button>

@@ -244,7 +244,7 @@ class UploadedFileDetailAPIView(generics.RetrieveDestroyAPIView):
 
 
 # ==========================================
-# 6. GENERATION DE QUIZ AVEC FASTAPI
+# 6. GENERATION DE QUIZ A PARTIR DU TEXTE
 # ==========================================
 
 class AgentQuizAPIView(APIView):
@@ -309,7 +309,7 @@ class AgentQuizAPIView(APIView):
                     response.read().decode("utf-8")
                 )
 
-        except urllib.error.HTTPError as error:
+        except urllib.error.HTTPError:
             return Response(
                 {"error": "Le service IA a refusé la génération du quiz."},
                 status=status.HTTP_502_BAD_GATEWAY
@@ -350,7 +350,176 @@ class AgentQuizAPIView(APIView):
 
 
 # ==========================================
-# 7. GESTION DES QUIZ GENERES
+# 7. GENERATION DE QUIZ A PARTIR D'UN FICHIER
+# ==========================================
+
+class AgentQuizFileAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+
+        uploaded_file = request.FILES.get("file")
+        question_count = request.data.get("question_count", 10)
+        question_type = request.data.get("question_type", "mixte")
+
+        if uploaded_file is None:
+            return Response(
+                {"error": "Veuillez sélectionner un fichier."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        allowed_extensions = [".pdf", ".docx", ".pptx", ".txt"]
+        extension = os.path.splitext(uploaded_file.name)[1].lower()
+
+        if extension not in allowed_extensions:
+            return Response(
+                {"error": "Format non accepté. Utilisez PDF, DOCX, PPTX ou TXT."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if uploaded_file.size == 0:
+            return Response(
+                {"error": "Le fichier est vide."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if uploaded_file.size > 10 * 1024 * 1024:
+            return Response(
+                {"error": "La taille maximale du fichier est de 10 Mo."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            question_count = int(question_count)
+        except (ValueError, TypeError):
+            return Response(
+                {"error": "Le nombre de questions doit être un entier."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if question_count < 1 or question_count > 30:
+            return Response(
+                {"error": "Le nombre de questions doit être entre 1 et 30."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if question_type not in ["qcm", "multiple", "vrai-faux", "mixte"]:
+            return Response(
+                {"error": "Le type de questions est invalide."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        agent_url = os.getenv(
+            "AGENT_SERVICE_URL",
+            "http://127.0.0.1:8000"
+        ).rstrip("/") + "/agent/quiz/file"
+
+        boundary = "----StudyMateBoundary" + uuid.uuid4().hex
+
+        filename = uploaded_file.name.replace("\\", "_").replace('"', "_")
+        content_type = uploaded_file.content_type or "application/octet-stream"
+        file_content = uploaded_file.read()
+
+        body = bytearray()
+
+        fields = {
+            "question_count": str(question_count),
+            "question_type": question_type
+        }
+
+        for field_name, field_value in fields.items():
+            body.extend(f"--{boundary}\r\n".encode("utf-8"))
+            body.extend(
+                f'Content-Disposition: form-data; name="{field_name}"\r\n\r\n'.encode("utf-8")
+            )
+            body.extend(field_value.encode("utf-8"))
+            body.extend(b"\r\n")
+
+        body.extend(f"--{boundary}\r\n".encode("utf-8"))
+        body.extend(
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode("utf-8")
+        )
+        body.extend(f"Content-Type: {content_type}\r\n\r\n".encode("utf-8"))
+        body.extend(file_content)
+        body.extend(b"\r\n")
+        body.extend(f"--{boundary}--\r\n".encode("utf-8"))
+
+        agent_request = urllib.request.Request(
+            agent_url,
+            data=bytes(body),
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}"
+            },
+            method="POST"
+        )
+
+        try:
+            with urllib.request.urlopen(
+                agent_request,
+                timeout=180
+            ) as response:
+                quiz_data = json.loads(
+                    response.read().decode("utf-8")
+                )
+
+        except urllib.error.HTTPError as error:
+            try:
+                error_data = json.loads(error.read().decode("utf-8"))
+                error_message = error_data.get(
+                    "detail",
+                    "Le service IA a refusé le fichier."
+                )
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                error_message = "Le service IA a refusé le fichier."
+
+            response_status = (
+                status.HTTP_400_BAD_REQUEST
+                if 400 <= error.code < 500
+                else status.HTTP_502_BAD_GATEWAY
+            )
+
+            return Response(
+                {"error": error_message},
+                status=response_status
+            )
+
+        except (urllib.error.URLError, TimeoutError):
+            return Response(
+                {"error": "Impossible de contacter le service FastAPI."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+
+        except (json.JSONDecodeError, TypeError):
+            return Response(
+                {"error": "Réponse invalide du service IA."},
+                status=status.HTTP_502_BAD_GATEWAY
+            )
+
+        if (
+            not isinstance(quiz_data, dict)
+            or not isinstance(quiz_data.get("questions"), list)
+            or not quiz_data["questions"]
+        ):
+            return Response(
+                {"error": "Le service IA n'a pas retourné un quiz valide."},
+                status=status.HTTP_502_BAD_GATEWAY
+            )
+
+        quiz = GeneratedQuiz.objects.create(
+            user=request.user,
+            title=quiz_data.get("title", "Quiz - " + uploaded_file.name),
+            content=quiz_data
+        )
+
+        return Response(
+            GeneratedQuizSerializer(quiz).data,
+            status=status.HTTP_201_CREATED
+        )
+
+
+# ==========================================
+# 8. GESTION DES QUIZ GENERES
 # ==========================================
 
 class GeneratedQuizListCreateAPIView(generics.ListCreateAPIView):
@@ -373,7 +542,7 @@ class GeneratedQuizDetailAPIView(generics.RetrieveDestroyAPIView):
 
 
 # ==========================================
-# 8. GESTION DES MINDMAPS GENERES
+# 9. GESTION DES MINDMAPS GENERES
 # ==========================================
 
 class GeneratedMindMapListCreateAPIView(generics.ListCreateAPIView):
