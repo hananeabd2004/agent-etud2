@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Minus, Plus, RefreshCw } from "lucide-react";
 
-const API_URL = "http://127.0.0.1:8000";
+const API_URL = "/api";
 
 export default function CounterPage() {
   const [counter, setCounter] = useState(0);

@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@ag-ui/client": "^0.0.47",
     "@copilotkit/react-core": "^1.90.0",
     "@copilotkit/runtime": "^1.90.0",
     "class-variance-authority": "^0.7.1",
