@@ -3,7 +3,7 @@ import tempfile
 import json
 from unittest.mock import MagicMock, patch
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import User, Group
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 
@@ -33,6 +33,20 @@ class TaskAPITests(APITestCase):
             username="etudiant2",
             password="test12345"
         )
+
+        # Création et récupération des groupes
+        self.admin_group, _ = Group.objects.get_or_create(name="Admin")
+        self.reader_group, _ = Group.objects.get_or_create(name="Reader")
+
+        # L'étudiant 1 appartient au groupe Admin
+        self.student1.groups.add(self.admin_group)
+
+        # Création d'un utilisateur Reader
+        self.reader = User.objects.create_user(
+            username="lecteur",
+            password="test12345"
+        )
+        self.reader.groups.add(self.reader_group)
 
         # Tâches
         self.task1 = Task.objects.create(
@@ -130,7 +144,61 @@ class TaskAPITests(APITestCase):
         self.assertTrue(Task.objects.filter(id=self.task2.id).exists())
 
     # ==========================================
-    # 2. TESTS DES CONVERSATIONS
+    # 2. TESTS DES PERMISSIONS READER
+    # ==========================================
+
+    def test_reader_can_list_tasks(self):
+        self.client.force_authenticate(user=self.reader)
+
+        response = self.client.get("/api/tasks/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_reader_cannot_create_task(self):
+        self.client.force_authenticate(user=self.reader)
+
+        response = self.client.post(
+            "/api/tasks/",
+            {
+                "title": "Tâche interdite",
+                "description": "Le Reader ne peut pas créer"
+            },
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_reader_cannot_update_task(self):
+        self.client.force_authenticate(user=self.reader)
+
+        response = self.client.patch(
+            f"/api/tasks/{self.task1.id}/",
+            {"title": "Modification interdite"},
+            format="json"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    def test_reader_cannot_delete_task(self):
+        self.client.force_authenticate(user=self.reader)
+
+        response = self.client.delete(
+            f"/api/tasks/{self.task1.id}/"
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN
+        )
+
+    # ==========================================
+    # 3. TESTS DES CONVERSATIONS
     # ==========================================
 
     def test_list_only_own_conversations(self):
@@ -173,7 +241,7 @@ class TaskAPITests(APITestCase):
         )
 
     # ==========================================
-    # 3. TESTS DES MESSAGES
+    # 4. TESTS DES MESSAGES
     # ==========================================
 
     def test_create_message(self):
@@ -220,7 +288,7 @@ class TaskAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     # ==========================================
-    # 4. TESTS DES FICHIERS IMPORTES
+    # 5. TESTS DES FICHIERS IMPORTES
     # ==========================================
 
     def create_uploaded_file(self, user, filename="cours.txt"):
@@ -288,7 +356,7 @@ class TaskAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     # ==========================================
-    # 5. TESTS DES QUIZ GENERES
+    # 6. TESTS DES QUIZ GENERES
     # ==========================================
 
     def test_create_quiz(self):
@@ -342,7 +410,7 @@ class TaskAPITests(APITestCase):
         )
 
     # ==========================================
-    # 6. TESTS DES MINDMAPS GENERES
+    # 7. TESTS DES MINDMAPS GENERES
     # ==========================================
 
     def test_create_mindmap(self):
@@ -390,7 +458,7 @@ class TaskAPITests(APITestCase):
         self.assertEqual(response.data[0]["title"], "Ma mindmap")
 
     # ==========================================
-    # 7. TESTS DU CHATBOT STUDYMATE
+    # 8. TESTS DU CHATBOT STUDYMATE
     # ==========================================
 
     @patch("tasks.views.urllib.request.urlopen")
