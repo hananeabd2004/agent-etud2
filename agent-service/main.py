@@ -1,12 +1,14 @@
 
 import os
+import secrets
 from io import BytesIO
 from pathlib import Path
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -36,6 +38,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 load_dotenv(PROJECT_ROOT / ".env")
 
+INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY")
+
 
 # ==========================================
 # 2. CHECKPOINTER POSTGRESQL ASYNCHRONE
@@ -43,6 +47,11 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+
+    if not INTERNAL_API_KEY:
+        raise RuntimeError(
+            "INTERNAL_API_KEY est absente du fichier .env"
+        )
 
     postgres_password = os.getenv("POSTGRES_PASSWORD")
 
@@ -72,35 +81,28 @@ async def lifespan(app: FastAPI):
     )
 
     try:
-        # Ouvrir le pool PostgreSQL asynchrone
         await pool.open(wait=True)
 
-        # Créer le checkpointer asynchrone
         checkpointer = AsyncPostgresSaver(pool)
 
-        # Initialiser les tables du checkpointer
         await checkpointer.setup()
 
-        # Compiler le graphe avec le checkpointer PostgreSQL
         langgraph_graph = create_agent(
             checkpointer=checkpointer
         )
 
-        # Créer l'agent AG-UI
         agui_agent = LangGraphAgent(
             name="studymate",
             graph=langgraph_graph,
             description="Agent IA StudyMate pour accompagner les étudiants."
         )
 
-        # Enregistrer le endpoint AG-UI
         add_langgraph_fastapi_endpoint(
             app,
             agui_agent,
             path="/agent/ag-ui"
         )
 
-        # Conserver les objets pendant toute la durée du serveur
         app.state.postgres_pool = pool
         app.state.checkpointer = checkpointer
         app.state.langgraph_graph = langgraph_graph
@@ -108,11 +110,11 @@ async def lifespan(app: FastAPI):
 
         print("Connexion PostgreSQL asynchrone du checkpointer réussie.")
         print("Agent AG-UI StudyMate initialisé.")
+        print("Protection interne FastAPI activée.")
 
         yield
 
     finally:
-        # Fermer proprement le pool PostgreSQL
         await pool.close()
         print("Pool PostgreSQL du checkpointer fermé.")
 
@@ -126,7 +128,45 @@ app = FastAPI(
 
 
 # ==========================================
-# 3. CONFIGURATION CORS
+# 3. PROTECTION DES ROUTES IA
+# ==========================================
+
+@app.middleware("http")
+async def verify_internal_api_key(
+    request: Request,
+    call_next
+):
+    if request.url.path.startswith("/agent/"):
+
+        received_key = request.headers.get("X-Internal-API-Key")
+
+        if not INTERNAL_API_KEY:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "detail": "La clé interne du service est mal configurée."
+                }
+            )
+
+        if (
+            not received_key
+            or not secrets.compare_digest(
+                received_key,
+                INTERNAL_API_KEY
+            )
+        ):
+            return JSONResponse(
+                status_code=401,
+                content={
+                    "detail": "Accès refusé : authentification interne invalide."
+                }
+            )
+
+    return await call_next(request)
+
+
+# ==========================================
+# 4. CONFIGURATION CORS
 # ==========================================
 
 app.add_middleware(
@@ -139,7 +179,7 @@ app.add_middleware(
 
 
 # ==========================================
-# 4. COMPTEUR FASTAPI
+# 5. COMPTEUR FASTAPI
 # ==========================================
 
 counter = 0
@@ -182,7 +222,7 @@ def decrement_counter():
 
 
 # ==========================================
-# 5. AGENT IA STUDYMATE - CHAT CLASSIQUE
+# 6. AGENT IA STUDYMATE - CHAT CLASSIQUE
 # ==========================================
 
 class AgentRequest(BaseModel):
@@ -201,7 +241,7 @@ def chat_with_agent(request: AgentRequest):
 
 
 # ==========================================
-# 6. EXTRACTION DU TEXTE DES DOCUMENTS
+# 7. EXTRACTION DU TEXTE DES DOCUMENTS
 # ==========================================
 
 def extract_text_from_file(filename: str, file_content: bytes) -> str:
@@ -259,7 +299,7 @@ def extract_text_from_file(filename: str, file_content: bytes) -> str:
 
 
 # ==========================================
-# 7. GENERATION DE QUIZ AVEC L'IA
+# 8. GENERATION DE QUIZ AVEC L'IA
 # ==========================================
 
 class QuizRequest(BaseModel):
@@ -294,7 +334,7 @@ def create_quiz(request: QuizRequest):
 
 
 # ==========================================
-# 8. GENERATION DE QUIZ DEPUIS UN FICHIER
+# 9. GENERATION DE QUIZ DEPUIS UN FICHIER
 # ==========================================
 
 @app.post("/agent/quiz/file")

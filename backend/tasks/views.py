@@ -36,6 +36,32 @@ from .permissions import AdminReaderPermission
 
 
 # ==========================================
+# AUTHENTIFICATION INTERNE DJANGO -> FASTAPI
+# ==========================================
+
+def get_agent_headers(extra_headers=None):
+    """
+    Ajoute la clé interne aux requêtes envoyées par Django vers FastAPI.
+    La clé reste confidentielle et n'est jamais renvoyée au frontend.
+    """
+    internal_api_key = os.getenv("INTERNAL_API_KEY")
+
+    if not internal_api_key:
+        raise RuntimeError(
+            "INTERNAL_API_KEY est absente du fichier .env"
+        )
+
+    headers = {
+        "X-Internal-API-Key": internal_api_key
+    }
+
+    if extra_headers:
+        headers.update(extra_headers)
+
+    return headers
+
+
+# ==========================================
 # 1. GESTION DES TACHES
 # ==========================================
 
@@ -230,10 +256,10 @@ class AgentAGUIAPIView(APIView):
         agent_request = urllib.request.Request(
             agent_url,
             data=json.dumps(payload).encode("utf-8"),
-            headers={
+            headers=get_agent_headers({
                 "Content-Type": "application/json",
                 "Accept": "text/event-stream"
-            },
+            }),
             method="POST"
         )
 
@@ -408,7 +434,9 @@ class AgentChatAPIView(APIView):
         agent_request = urllib.request.Request(
             agent_url,
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers=get_agent_headers({
+                "Content-Type": "application/json"
+            }),
             method="POST"
         )
 
@@ -428,6 +456,12 @@ class AgentChatAPIView(APIView):
                     {"error": "Le service agent a retourné une réponse invalide."},
                     status=status.HTTP_502_BAD_GATEWAY
                 )
+
+        except urllib.error.HTTPError:
+            return Response(
+                {"error": "Le service FastAPI a refusé la requête."},
+                status=status.HTTP_502_BAD_GATEWAY
+            )
 
         except (urllib.error.URLError, TimeoutError):
             return Response(
@@ -547,7 +581,9 @@ class AgentQuizAPIView(APIView):
         agent_request = urllib.request.Request(
             agent_url,
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers=get_agent_headers({
+                "Content-Type": "application/json"
+            }),
             method="POST"
         )
 
@@ -698,9 +734,9 @@ class AgentQuizFileAPIView(APIView):
         agent_request = urllib.request.Request(
             agent_url,
             data=bytes(body),
-            headers={
+            headers=get_agent_headers({
                 "Content-Type": f"multipart/form-data; boundary={boundary}"
-            },
+            }),
             method="POST"
         )
 
