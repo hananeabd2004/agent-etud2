@@ -1,3 +1,4 @@
+
 from django.urls import path
 
 from .views import (
@@ -18,8 +19,14 @@ from .views import (
     AgentQuizFileAPIView,
 )
 
+from .internal_views import AuthorizeAgentToolAPIView
+from .user_views import CurrentUserAPIView
+
 
 urlpatterns = [
+    # Utilisateur connecté
+    path("me/", CurrentUserAPIView.as_view(), name="current-user"),
+
     # Gestion des tâches
     path("tasks/", TaskListCreateAPIView.as_view(), name="task-list-create"),
     path("tasks/<int:pk>/", TaskDetailAPIView.as_view(), name="task-detail"),
@@ -51,6 +58,13 @@ urlpatterns = [
         "agent/quiz/file/",
         AgentQuizFileAPIView.as_view(),
         name="agent-quiz-file",
+    ),
+
+    # Vérification interne des autorisations des outils IA
+    path(
+        "agent/internal/authorize-tool/",
+        AuthorizeAgentToolAPIView.as_view(),
+        name="authorize-agent-tool",
     ),
 
     # Fichiers importés

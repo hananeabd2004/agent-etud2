@@ -226,18 +226,41 @@ def decrement_counter():
 # ==========================================
 
 class AgentRequest(BaseModel):
-    question: str
+    question: str = Field(min_length=1)
+    session_id: str = Field(min_length=1)
 
 
 @app.post("/agent/chat")
 def chat_with_agent(request: AgentRequest):
 
-    answer = ask_agent(request.question)
+    try:
+        answer = ask_agent(
+            request.question,
+            request.session_id
+        )
 
-    return {
-        "question": request.question,
-        "answer": answer
-    }
+        return {
+            "question": request.question,
+            "answer": answer
+        }
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except PermissionError as error:
+        raise HTTPException(
+            status_code=403,
+            detail=str(error)
+        )
+
+    except RuntimeError as error:
+        raise HTTPException(
+            status_code=503,
+            detail=str(error)
+        )
 
 
 # ==========================================

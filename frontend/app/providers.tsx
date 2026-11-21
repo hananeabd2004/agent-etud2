@@ -1,3 +1,4 @@
+
 "use client";
 
 import type { ReactNode } from "react";
@@ -10,6 +11,7 @@ export function Providers({ children }: { children: ReactNode }) {
       <CopilotKitProvider
         runtimeUrl="/api/copilotkit"
         agentId="default"
+        useSingleEndpoint={true}
       >
         {children}
       </CopilotKitProvider>

@@ -253,21 +253,22 @@ class AgentAGUIAPIView(APIView):
             "http://127.0.0.1:8000"
         ).rstrip("/") + "/agent/ag-ui"
 
-        agent_request = urllib.request.Request(
-            agent_url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=get_agent_headers({
-                "Content-Type": "application/json",
-                "Accept": "text/event-stream"
-            }),
-            method="POST"
-        )
-
         try:
+            agent_request = urllib.request.Request(
+                agent_url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers=get_agent_headers({
+                    "Content-Type": "application/json",
+                    "Accept": "text/event-stream"
+                }),
+                method="POST"
+            )
+
             upstream_response = urllib.request.urlopen(
                 agent_request,
                 timeout=180
             )
+
         except urllib.error.HTTPError as error:
             if created_session:
                 session.delete()
@@ -284,7 +285,7 @@ class AgentAGUIAPIView(APIView):
                 },
                 status=status.HTTP_502_BAD_GATEWAY
             )
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, TimeoutError, OSError, RuntimeError):
             if created_session:
                 session.delete()
 
@@ -349,7 +350,6 @@ class AgentAGUIAPIView(APIView):
 
             try:
                 for line in upstream_response:
-                    # Le protocole AG-UI transporte les événements sous forme SSE.
                     if line in (b"\n", b"\r\n"):
                         process_event_data()
                         event_data_lines.clear()
@@ -360,10 +360,8 @@ class AgentAGUIAPIView(APIView):
                             data_line[1:] if data_line.startswith(" ") else data_line
                         )
 
-                    # Relayer chaque ligne sans la transformer.
                     yield line
 
-                # Traiter le dernier événement si le flux ne finit pas par une ligne vide.
                 process_event_data()
 
             finally:
@@ -399,8 +397,9 @@ class AgentChatAPIView(APIView):
 
         question = question.strip()
 
+        # 1. Récupérer la session ou en créer une avant l'appel à FastAPI.
         raw_session_id = request.data.get("session_id")
-        session = None
+        created_session = False
 
         if raw_session_id:
             try:
@@ -422,25 +421,34 @@ class AgentChatAPIView(APIView):
                     status=status.HTTP_404_NOT_FOUND
                 )
 
+        else:
+            session = ChatSession.objects.create(
+                user=request.user,
+                title=question[:60]
+            )
+            created_session = True
+
+        # 2. Transmettre l'identifiant de session à FastAPI.
         agent_url = os.getenv(
             "AGENT_SERVICE_URL",
             "http://127.0.0.1:8000"
         ).rstrip("/") + "/agent/chat"
 
         payload = json.dumps({
-            "question": question
+            "question": question,
+            "session_id": str(session.session_id)
         }).encode("utf-8")
 
-        agent_request = urllib.request.Request(
-            agent_url,
-            data=payload,
-            headers=get_agent_headers({
-                "Content-Type": "application/json"
-            }),
-            method="POST"
-        )
-
         try:
+            agent_request = urllib.request.Request(
+                agent_url,
+                data=payload,
+                headers=get_agent_headers({
+                    "Content-Type": "application/json"
+                }),
+                method="POST"
+            )
+
             with urllib.request.urlopen(
                 agent_request,
                 timeout=60
@@ -452,35 +460,50 @@ class AgentChatAPIView(APIView):
             answer = agent_result.get("answer")
 
             if not isinstance(answer, str) or not answer.strip():
+                if created_session:
+                    session.delete()
+
                 return Response(
                     {"error": "Le service agent a retourné une réponse invalide."},
                     status=status.HTTP_502_BAD_GATEWAY
                 )
 
-        except urllib.error.HTTPError:
+        except urllib.error.HTTPError as error:
+            if created_session:
+                session.delete()
+
+            try:
+                error_detail = error.read().decode("utf-8", errors="replace")
+            except Exception:
+                error_detail = ""
+
             return Response(
-                {"error": "Le service FastAPI a refusé la requête."},
+                {
+                    "error": "Le service FastAPI a refusé la requête.",
+                    "details": error_detail[:1000]
+                },
                 status=status.HTTP_502_BAD_GATEWAY
             )
 
-        except (urllib.error.URLError, TimeoutError):
+        except (urllib.error.URLError, TimeoutError, OSError, RuntimeError):
+            if created_session:
+                session.delete()
+
             return Response(
                 {"error": "Impossible de contacter le service FastAPI."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
 
         except (json.JSONDecodeError, TypeError, KeyError):
+            if created_session:
+                session.delete()
+
             return Response(
                 {"error": "Réponse invalide du service agent."},
                 status=status.HTTP_502_BAD_GATEWAY
             )
 
-        if session is None:
-            session = ChatSession.objects.create(
-                user=request.user,
-                title=question[:60]
-            )
-
+        # 3. Enregistrer les messages après une réponse réussie.
         ChatMessage.objects.create(
             session=session,
             role=ChatMessage.Role.USER,

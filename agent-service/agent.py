@@ -1,6 +1,9 @@
 
 import os
 import json
+import urllib.request
+import urllib.error
+
 from pathlib import Path
 from typing import Annotated, TypedDict
 
@@ -13,6 +16,7 @@ from langchain_core.messages import (
     SystemMessage,
 )
 from langchain_core.tools import tool
+from langchain_core.runnables import RunnableConfig
 
 from langgraph.graph import StateGraph, START
 from langgraph.graph.message import add_messages
@@ -33,19 +37,121 @@ if not api_key:
         "La clé GROQ_API_KEY est absente du fichier .env"
     )
 
+INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY")
+
+if not INTERNAL_API_KEY:
+    raise ValueError(
+        "La clé INTERNAL_API_KEY est absente du fichier .env"
+    )
+
+DJANGO_API_URL = os.getenv(
+    "DJANGO_API_URL",
+    "http://127.0.0.1:8001"
+).rstrip("/")
+
 
 # ==========================================
-# 2. CREATION DES TOOLS
+# 2. VERIFICATION DES AUTORISATIONS DJANGO
+# ==========================================
+
+def authorize_tool_execution(
+    tool_name: str,
+    session_id: str
+) -> None:
+    """
+    Demande à Django si l'outil peut être exécuté
+    pour la conversation concernée.
+
+    En cas d'erreur ou de refus, l'exécution est bloquée.
+    """
+
+    url = (
+        f"{DJANGO_API_URL}/api/agent/internal/authorize-tool/"
+    )
+
+    payload = {
+        "session_id": str(session_id),
+        "tool_name": tool_name
+    }
+
+    data = json.dumps(payload).encode("utf-8")
+
+    request = urllib.request.Request(
+        url,
+        data=data,
+        headers={
+            "Content-Type": "application/json",
+            "X-Internal-API-Key": INTERNAL_API_KEY
+        },
+        method="POST"
+    )
+
+    try:
+        with urllib.request.urlopen(
+            request,
+            timeout=10
+        ) as response:
+
+            result = json.loads(
+                response.read().decode("utf-8")
+            )
+
+            if (
+                response.status != 200
+                or result.get("authorized") is not True
+            ):
+                raise PermissionError(
+                    "Django a refusé l'exécution de cet outil."
+                )
+
+    except urllib.error.HTTPError as error:
+        raise PermissionError(
+            f"Autorisation refusée par Django "
+            f"(HTTP {error.code})."
+        ) from error
+
+    except (
+        urllib.error.URLError,
+        TimeoutError,
+        json.JSONDecodeError
+    ) as error:
+        raise RuntimeError(
+            "Impossible de vérifier les autorisations auprès de Django. "
+            "L'exécution de l'outil est bloquée."
+        ) from error
+
+
+# ==========================================
+# 3. CREATION DES TOOLS
 # ==========================================
 
 @tool
-def calculer_moyenne(notes: list[float]) -> float:
+def calculer_moyenne(
+    notes: list[float],
+    config: RunnableConfig
+) -> float:
     """
     Calcule la moyenne arithmétique d'une liste de notes.
     Utilise cet outil lorsque l'étudiant demande de calculer
     une moyenne à partir de plusieurs notes.
     """
 
+    # Récupération de l'identifiant de conversation
+    configurable = config.get("configurable", {})
+    session_id = configurable.get("thread_id")
+
+    if not session_id:
+        raise PermissionError(
+            "Aucune conversation valide n'est associée à cet outil."
+        )
+
+    # Vérification obligatoire auprès de Django
+    authorize_tool_execution(
+        tool_name="calculer_moyenne",
+        session_id=str(session_id)
+    )
+
+    # Le calcul est effectué uniquement après autorisation
     if not notes:
         raise ValueError("La liste des notes est vide.")
 
@@ -58,7 +164,7 @@ tools = [calculer_moyenne]
 
 
 # ==========================================
-# 3. INITIALISATION DU LLM
+# 4. INITIALISATION DU LLM
 # ==========================================
 
 llm = ChatGroq(
@@ -71,7 +177,7 @@ llm_with_tools = llm.bind_tools(tools)
 
 
 # ==========================================
-# 4. DEFINITION DE L'ETAT
+# 5. DEFINITION DE L'ETAT
 # ==========================================
 
 class AgentState(TypedDict):
@@ -79,7 +185,7 @@ class AgentState(TypedDict):
 
 
 # ==========================================
-# 5. NOEUD LLM
+# 6. NOEUD LLM
 # ==========================================
 
 def llm_node(state: AgentState):
@@ -105,7 +211,7 @@ def llm_node(state: AgentState):
 
 
 # ==========================================
-# 6. CONSTRUCTION DU GRAPHE LANGGRAPH
+# 7. CONSTRUCTION DU GRAPHE LANGGRAPH
 # ==========================================
 
 workflow = StateGraph(AgentState)
@@ -124,7 +230,7 @@ workflow.add_edge("tools", "llm")
 
 
 # ==========================================
-# 7. COMPILATION DU GRAPHE
+# 8. COMPILATION DU GRAPHE
 # ==========================================
 
 def create_agent(checkpointer=None):
@@ -145,22 +251,38 @@ agent = create_agent()
 
 
 # ==========================================
-# 8. FONCTION POUR INTERROGER L'AGENT
+# 9. FONCTION POUR INTERROGER L'AGENT
 # ==========================================
 
-def ask_agent(question: str) -> str:
+def ask_agent(question: str, session_id: str) -> str:
+    """
+    Interroge l'agent en associant la conversation
+    à son identifiant Django.
+    """
 
-    result = agent.invoke({
-        "messages": [
-            HumanMessage(content=question)
-        ]
-    })
+    if not session_id:
+        raise ValueError(
+            "L'identifiant de conversation est obligatoire."
+        )
+
+    result = agent.invoke(
+        {
+            "messages": [
+                HumanMessage(content=question)
+            ]
+        },
+        config={
+            "configurable": {
+                "thread_id": str(session_id)
+            }
+        }
+    )
 
     return str(result["messages"][-1].content)
 
 
 # ==========================================
-# 9. GENERATION DE QUIZ AVEC GROQ
+# 10. GENERATION DE QUIZ AVEC GROQ
 # ==========================================
 
 def generate_quiz(
@@ -359,34 +481,53 @@ Cours à utiliser :
 
 
 # ==========================================
-# 10. TEST ET VERIFICATION DES TOOLS
+# 11. TEST ET VERIFICATION
 # ==========================================
 
 if __name__ == "__main__":
 
-    question = (
-        "Utilise obligatoirement l'outil calculer_moyenne "
-        "pour calculer ma moyenne avec les notes 14, 16 et 12. "
-        "Explique-moi le résultat."
+    test_session_id = os.getenv(
+        "STUDYMATE_TEST_SESSION_ID"
     )
 
-    result = agent.invoke({
-        "messages": [
-            HumanMessage(content=question)
-        ]
-    })
+    if not test_session_id:
+        print(
+            "Pour tester l'agent, utilise une conversation créée "
+            "par Django. La variable STUDYMATE_TEST_SESSION_ID "
+            "n'est pas définie."
+        )
 
-    print("\n========== TRACE DE L'AGENT ==========")
+    else:
+        question = (
+            "Utilise obligatoirement l'outil calculer_moyenne "
+            "pour calculer ma moyenne avec les notes 14, 16 et 12. "
+            "Explique-moi le résultat."
+        )
 
-    for message in result["messages"]:
+        result = agent.invoke(
+            {
+                "messages": [
+                    HumanMessage(content=question)
+                ]
+            },
+            config={
+                "configurable": {
+                    "thread_id": str(test_session_id)
+                }
+            }
+        )
 
-        print("\nType :", type(message).__name__)
+        print("\n========== TRACE DE L'AGENT ==========")
 
-        if hasattr(message, "tool_calls") and message.tool_calls:
-            print("Appels des outils :", message.tool_calls)
+        for message in result["messages"]:
 
-        if message.content:
-            print("Contenu :", message.content)
+            print("\nType :", type(message).__name__)
 
-    print("\n========== REPONSE FINALE ==========")
-    print(result["messages"][-1].content)
+            if hasattr(message, "tool_calls") and message.tool_calls:
+                print("Appels des outils :", message.tool_calls)
+
+            if message.content:
+                print("Contenu :", message.content)
+
+        print("\n========== REPONSE FINALE ==========")
+        print(result["messages"][-1].content)
