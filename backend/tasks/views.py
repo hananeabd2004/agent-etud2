@@ -32,6 +32,8 @@ from .serializers import (
     GeneratedMindMapSerializer,
 )
 
+from .permissions import AdminReaderPermission
+
 
 # ==========================================
 # 1. GESTION DES TACHES
@@ -39,7 +41,7 @@ from .serializers import (
 
 class TaskListCreateAPIView(generics.ListCreateAPIView):
     serializer_class = TaskSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
 
     def get_queryset(self):
         return Task.objects.filter(user=self.request.user)
@@ -50,7 +52,7 @@ class TaskListCreateAPIView(generics.ListCreateAPIView):
 
 class TaskDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = TaskSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
 
     def get_queryset(self):
         return Task.objects.filter(user=self.request.user)
@@ -216,6 +218,7 @@ class AgentAGUIAPIView(APIView):
         # Le backend LangGraph reçoit toujours le threadId lié à la session Django.
         payload = dict(request.data)
         payload["threadId"] = str(session.session_id)
+
         if not isinstance(payload.get("runId"), str) or not payload["runId"].strip():
             payload["runId"] = str(uuid.uuid4())
 
@@ -242,10 +245,12 @@ class AgentAGUIAPIView(APIView):
         except urllib.error.HTTPError as error:
             if created_session:
                 session.delete()
+
             try:
                 error_detail = error.read().decode("utf-8", errors="replace")
             except Exception:
                 error_detail = ""
+
             return Response(
                 {
                     "error": "Le service AG-UI a refusé la requête.",
@@ -256,6 +261,7 @@ class AgentAGUIAPIView(APIView):
         except (urllib.error.URLError, TimeoutError, OSError):
             if created_session:
                 session.delete()
+
             return Response(
                 {"error": "Impossible de contacter le service AG-UI FastAPI."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE
@@ -276,10 +282,12 @@ class AgentAGUIAPIView(APIView):
 
             def process_event_data():
                 nonlocal assistant_saved
+
                 if not event_data_lines:
                     return
 
                 raw_data = "\n".join(event_data_lines)
+
                 try:
                     event = json.loads(raw_data)
                 except (json.JSONDecodeError, TypeError):
@@ -289,16 +297,20 @@ class AgentAGUIAPIView(APIView):
                     return
 
                 event_type = event.get("type")
+
                 if event_type == "TEXT_MESSAGE_CONTENT":
                     delta = event.get("delta")
                     if isinstance(delta, str):
                         assistant_parts.append(delta)
+
                 elif event_type == "TEXT_MESSAGE_CHUNK":
                     delta = event.get("delta")
                     if isinstance(delta, str):
                         assistant_parts.append(delta)
+
                 elif event_type == "RUN_FINISHED" and not assistant_saved:
                     answer = "".join(assistant_parts).strip()
+
                     if answer:
                         ChatMessage.objects.create(
                             session=session,
@@ -306,6 +318,7 @@ class AgentAGUIAPIView(APIView):
                             content=answer
                         )
                         session.save(update_fields=["updated_at"])
+
                     assistant_saved = True
 
             try:
@@ -314,15 +327,19 @@ class AgentAGUIAPIView(APIView):
                     if line in (b"\n", b"\r\n"):
                         process_event_data()
                         event_data_lines.clear()
+
                     elif line.startswith(b"data:"):
                         data_line = line[5:].decode("utf-8", errors="replace")
-                        event_data_lines.append(data_line[1:] if data_line.startswith(" ") else data_line)
+                        event_data_lines.append(
+                            data_line[1:] if data_line.startswith(" ") else data_line
+                        )
 
                     # Relayer chaque ligne sans la transformer.
                     yield line
 
                 # Traiter le dernier événement si le flux ne finit pas par une ligne vide.
                 process_event_data()
+
             finally:
                 upstream_response.close()
 
@@ -331,20 +348,21 @@ class AgentAGUIAPIView(APIView):
             content_type="text/event-stream",
             status=status.HTTP_200_OK
         )
+
         streaming_response["Cache-Control"] = "no-cache"
         streaming_response["X-Accel-Buffering"] = "no"
+
         return streaming_response
 
 
 # ==========================================
-# 4. CONNEXION DE DJANGO A FASTAPI - CHAT
+# 5. CONNEXION DE DJANGO A FASTAPI - CHAT
 # ==========================================
 
 class AgentChatAPIView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-
         question = request.data.get("question")
 
         if not isinstance(question, str) or not question.strip():
@@ -454,7 +472,7 @@ class AgentChatAPIView(APIView):
 
 
 # ==========================================
-# 5. GESTION DES FICHIERS IMPORTES
+# 6. GESTION DES FICHIERS IMPORTES
 # ==========================================
 
 class UploadedFileListCreateAPIView(generics.ListCreateAPIView):
@@ -478,14 +496,13 @@ class UploadedFileDetailAPIView(generics.RetrieveDestroyAPIView):
 
 
 # ==========================================
-# 6. GENERATION DE QUIZ A PARTIR DU TEXTE
+# 7. GENERATION DE QUIZ A PARTIR DU TEXTE
 # ==========================================
 
 class AgentQuizAPIView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-
         content = request.data.get("content")
         question_count = request.data.get("question_count", 10)
         question_type = request.data.get("question_type", "mixte")
@@ -584,7 +601,7 @@ class AgentQuizAPIView(APIView):
 
 
 # ==========================================
-# 7. GENERATION DE QUIZ A PARTIR D'UN FICHIER
+# 8. GENERATION DE QUIZ A PARTIR D'UN FICHIER
 # ==========================================
 
 class AgentQuizFileAPIView(APIView):
@@ -592,7 +609,6 @@ class AgentQuizFileAPIView(APIView):
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request):
-
         uploaded_file = request.FILES.get("file")
         question_count = request.data.get("question_count", 10)
         question_type = request.data.get("question_type", "mixte")
@@ -753,7 +769,7 @@ class AgentQuizFileAPIView(APIView):
 
 
 # ==========================================
-# 8. GESTION DES QUIZ GENERES
+# 9. GESTION DES QUIZ GENERES
 # ==========================================
 
 class GeneratedQuizListCreateAPIView(generics.ListCreateAPIView):
@@ -776,7 +792,7 @@ class GeneratedQuizDetailAPIView(generics.RetrieveDestroyAPIView):
 
 
 # ==========================================
-# 9. GESTION DES MINDMAPS GENERES
+# 10. GESTION DES MINDMAPS GENERES
 # ==========================================
 
 class GeneratedMindMapListCreateAPIView(generics.ListCreateAPIView):
