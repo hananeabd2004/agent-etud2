@@ -8,7 +8,7 @@ import urllib.request
 from django.shortcuts import get_object_or_404
 from django.http import StreamingHttpResponse
 
-from rest_framework import generics, permissions, status
+from rest_framework import generics, status
 from rest_framework.views import APIView
 from rest_framework.renderers import BaseRenderer
 from rest_framework.response import Response
@@ -64,7 +64,7 @@ class TaskDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
 
 class ChatSessionListCreateAPIView(generics.ListCreateAPIView):
     serializer_class = ChatSessionSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
 
     def get_queryset(self):
         return ChatSession.objects.filter(user=self.request.user)
@@ -75,7 +75,7 @@ class ChatSessionListCreateAPIView(generics.ListCreateAPIView):
 
 class ChatSessionDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = ChatSessionSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
 
     def get_queryset(self):
         return ChatSession.objects.filter(user=self.request.user)
@@ -87,7 +87,7 @@ class ChatSessionDetailAPIView(generics.RetrieveUpdateDestroyAPIView):
 
 class ChatMessageListCreateAPIView(generics.ListCreateAPIView):
     serializer_class = ChatMessageSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
 
     def get_session(self):
         return get_object_or_404(
@@ -124,9 +124,9 @@ class ServerSentEventRenderer(BaseRenderer):
 # ==========================================
 
 class AgentAGUIAPIView(APIView):
-    """Proxy authentifie qui relaie le flux SSE AG-UI de FastAPI."""
+    """Proxy authentifié qui relaie le flux SSE AG-UI de FastAPI."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
     renderer_classes = [ServerSentEventRenderer]
 
     @staticmethod
@@ -162,7 +162,7 @@ class AgentAGUIAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # On récupère le dernier message utilisateur pour l'historique Django.
+        # Récupérer le dernier message utilisateur.
         user_message = None
         for message in reversed(messages):
             if isinstance(message, dict) and message.get("role") == "user":
@@ -175,7 +175,7 @@ class AgentAGUIAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Le threadId AG-UI est aussi l'identifiant UUID de ChatSession.
+        # Le threadId AG-UI correspond à l'identifiant UUID de ChatSession.
         raw_thread_id = request.data.get("threadId")
         created_session = False
 
@@ -215,7 +215,7 @@ class AgentAGUIAPIView(APIView):
             session_uuid = session.session_id
             created_session = True
 
-        # Le backend LangGraph reçoit toujours le threadId lié à la session Django.
+        # LangGraph reçoit toujours le threadId lié à la session Django.
         payload = dict(request.data)
         payload["threadId"] = str(session.session_id)
 
@@ -267,7 +267,7 @@ class AgentAGUIAPIView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
 
-        # Le message utilisateur est enregistré seulement après l'ouverture du flux amont.
+        # Enregistrer le message utilisateur après l'ouverture du flux amont.
         ChatMessage.objects.create(
             session=session,
             role=ChatMessage.Role.USER,
@@ -360,7 +360,7 @@ class AgentAGUIAPIView(APIView):
 # ==========================================
 
 class AgentChatAPIView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
 
     def post(self, request):
         question = request.data.get("question")
@@ -477,7 +477,7 @@ class AgentChatAPIView(APIView):
 
 class UploadedFileListCreateAPIView(generics.ListCreateAPIView):
     serializer_class = UploadedFileSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
     parser_classes = [MultiPartParser, FormParser]
 
     def get_queryset(self):
@@ -489,7 +489,7 @@ class UploadedFileListCreateAPIView(generics.ListCreateAPIView):
 
 class UploadedFileDetailAPIView(generics.RetrieveDestroyAPIView):
     serializer_class = UploadedFileSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
 
     def get_queryset(self):
         return UploadedFile.objects.filter(user=self.request.user)
@@ -500,7 +500,7 @@ class UploadedFileDetailAPIView(generics.RetrieveDestroyAPIView):
 # ==========================================
 
 class AgentQuizAPIView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
 
     def post(self, request):
         content = request.data.get("content")
@@ -605,7 +605,7 @@ class AgentQuizAPIView(APIView):
 # ==========================================
 
 class AgentQuizFileAPIView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request):
@@ -774,7 +774,7 @@ class AgentQuizFileAPIView(APIView):
 
 class GeneratedQuizListCreateAPIView(generics.ListCreateAPIView):
     serializer_class = GeneratedQuizSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
 
     def get_queryset(self):
         return GeneratedQuiz.objects.filter(user=self.request.user)
@@ -785,7 +785,7 @@ class GeneratedQuizListCreateAPIView(generics.ListCreateAPIView):
 
 class GeneratedQuizDetailAPIView(generics.RetrieveDestroyAPIView):
     serializer_class = GeneratedQuizSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
 
     def get_queryset(self):
         return GeneratedQuiz.objects.filter(user=self.request.user)
@@ -797,7 +797,7 @@ class GeneratedQuizDetailAPIView(generics.RetrieveDestroyAPIView):
 
 class GeneratedMindMapListCreateAPIView(generics.ListCreateAPIView):
     serializer_class = GeneratedMindMapSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
 
     def get_queryset(self):
         return GeneratedMindMap.objects.filter(user=self.request.user)
@@ -808,7 +808,7 @@ class GeneratedMindMapListCreateAPIView(generics.ListCreateAPIView):
 
 class GeneratedMindMapDetailAPIView(generics.RetrieveDestroyAPIView):
     serializer_class = GeneratedMindMapSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [AdminReaderPermission]
 
     def get_queryset(self):
         return GeneratedMindMap.objects.filter(user=self.request.user)
