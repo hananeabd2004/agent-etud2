@@ -1,4 +1,3 @@
-
 "use client";
 
 import type { ReactNode } from "react";
@@ -7,7 +6,7 @@ import { CopilotKitProvider } from "@copilotkit/react-core/v2";
 
 export function Providers({ children }: { children: ReactNode }) {
   return (
-    <Suspense fallback={children}>
+    <Suspense fallback={null}>
       <CopilotKitProvider
         runtimeUrl="/api/copilotkit"
         agentId="default"
