@@ -670,6 +670,21 @@ def _validate_node(node, depth=0):
     return node
 
 
+def _extract_json_object(raw: str) -> dict:
+    """Nettoie et extrait le premier objet JSON valide depuis la sortie du LLM."""
+    text = raw.strip()
+
+    if text.startswith("```"):
+        text = text.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        text = text[start : end + 1]
+
+    return json.loads(text)
+
+
 def generate_mindmap(content: str, levels: int = 3) -> dict:
     """Génère une carte mentale (arbre JSON) à partir d'un cours."""
 
@@ -701,21 +716,23 @@ FORMAT : retourne uniquement du JSON valide, sans Markdown ni texte autour :
 }
 """
 
-    response = llm.invoke([
+    messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=f"Profondeur : {levels} niveaux\n\nCours :\n\n{content}"),
-    ])
+    ]
+
+    try:
+        json_llm = llm.bind(response_format={"type": "json_object"})
+        response = json_llm.invoke(messages)
+    except Exception:
+        response = llm.invoke(messages)
 
     raw = response.content
     if not isinstance(raw, str):
         raise ValueError("La réponse du modèle est invalide.")
 
-    raw = raw.strip()
-    if raw.startswith("```"):
-        raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
-
     try:
-        data = json.loads(raw)
+        data = _extract_json_object(raw)
     except json.JSONDecodeError as error:
         raise ValueError("Impossible de lire la carte mentale générée par l'IA.") from error
 
