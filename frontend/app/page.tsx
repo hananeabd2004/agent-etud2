@@ -1,4 +1,6 @@
+"use client";
 
+import { useEffect, useState } from "react";
 import Sidebar from "@/components/sidebar";
 import Navbar from "@/components/navbar";
 import {
@@ -14,37 +16,16 @@ import {
   MessageCircle,
   Clock,
   ArrowRight,
-  Sparkles,
   Plus,
 } from "lucide-react";
 import Link from "next/link";
 
-const dashboardCards = [
-  {
-    title: "Mes tâches",
-    value: "0",
-    description: "Tâches à réaliser",
-    icon: CheckSquare,
-  },
-  {
-    title: "Quiz",
-    value: "0",
-    description: "Quiz générés",
-    icon: ClipboardList,
-  },
-  {
-    title: "Cartes mentales",
-    value: "0",
-    description: "Cartes créées",
-    icon: Brain,
-  },
-  {
-    title: "Assistant IA",
-    value: "0",
-    description: "Conversations",
-    icon: MessageCircle,
-  },
-];
+type DashboardStats = {
+  tasks: number;
+  quizzes: number;
+  mindmaps: number;
+  conversations: number;
+};
 
 const quickAccess = [
   {
@@ -74,6 +55,72 @@ const quickAccess = [
 ];
 
 export default function Home() {
+  const [stats, setStats] = useState<DashboardStats>({
+    tasks: 0,
+    quizzes: 0,
+    mindmaps: 0,
+    conversations: 0,
+  });
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    async function loadStats() {
+      try {
+        const response = await fetch("/api/dashboard", {
+          cache: "no-store",
+        });
+
+        if (!response.ok) return;
+
+        const data = await response.json();
+        setStats({
+          tasks: typeof data.tasks === "number" ? data.tasks : 0,
+          quizzes: typeof data.quizzes === "number" ? data.quizzes : 0,
+          mindmaps: typeof data.mindmaps === "number" ? data.mindmaps : 0,
+          conversations:
+            typeof data.conversations === "number" ? data.conversations : 0,
+        });
+      } catch {
+        // Conserve 0 en cas d'erreur réseau
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadStats();
+  }, []);
+
+  const dashboardCards = [
+    {
+      title: "Mes tâches",
+      value: loading ? "..." : String(stats.tasks),
+      description: "Tâches à réaliser",
+      icon: CheckSquare,
+      href: "/tasks",
+    },
+    {
+      title: "Quiz",
+      value: loading ? "..." : String(stats.quizzes),
+      description: "Quiz générés",
+      icon: ClipboardList,
+      href: "/quiz",
+    },
+    {
+      title: "Cartes mentales",
+      value: loading ? "..." : String(stats.mindmaps),
+      description: "Cartes créées",
+      icon: Brain,
+      href: "/mindmaps",
+    },
+    {
+      title: "Assistant IA",
+      value: loading ? "..." : String(stats.conversations),
+      description: "Conversations",
+      icon: MessageCircle,
+      href: "/chat",
+    },
+  ];
+
   return (
     <div className="flex min-h-screen bg-gray-50">
       <Sidebar />
@@ -95,7 +142,7 @@ export default function Home() {
           {/* Statistics */}
           <section>
             <h3 className="mb-4 text-lg font-semibold text-gray-800">
-              Vue d'ensemble
+              Vue d&apos;ensemble
             </h3>
 
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-4">
@@ -103,23 +150,23 @@ export default function Home() {
                 const Icon = item.icon;
 
                 return (
-                  <Card key={item.title}>
-                    <CardHeader className="flex flex-row items-center justify-between">
-                      <CardTitle className="text-sm font-medium">
-                        {item.title}
-                      </CardTitle>
-                      <Icon className="h-5 w-5 text-blue-600" />
-                    </CardHeader>
+                  <Link href={item.href} key={item.title}>
+                    <Card className="cursor-pointer transition hover:border-blue-300 hover:shadow-md">
+                      <CardHeader className="flex flex-row items-center justify-between">
+                        <CardTitle className="text-sm font-medium">
+                          {item.title}
+                        </CardTitle>
+                        <Icon className="h-5 w-5 text-blue-600" />
+                      </CardHeader>
 
-                    <CardContent>
-                      <div className="text-3xl font-bold">
-                        {item.value}
-                      </div>
-                      <p className="mt-1 text-sm text-gray-500">
-                        {item.description}
-                      </p>
-                    </CardContent>
-                  </Card>
+                      <CardContent>
+                        <div className="text-3xl font-bold">{item.value}</div>
+                        <p className="mt-1 text-sm text-gray-500">
+                          {item.description}
+                        </p>
+                      </CardContent>
+                    </Card>
+                  </Link>
                 );
               })}
             </div>
