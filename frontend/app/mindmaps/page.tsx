@@ -14,21 +14,82 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
+type MindNode = { label: string; children?: MindNode[] };
+
+type MindMapResult = {
+  id: number;
+  title: string;
+  content: { title?: string; root: MindNode };
+};
+
+function MindTree({ node, depth = 0 }: { node: MindNode; depth?: number }) {
+  const colors = [
+    "bg-purple-600 text-white",
+    "bg-purple-100 text-purple-800",
+    "bg-blue-50 text-blue-800",
+    "bg-gray-100 text-gray-700",
+    "bg-gray-50 text-gray-600",
+  ];
+
+  return (
+    <li className="mt-2">
+      <span
+        className={`inline-block rounded-lg px-3 py-1 text-sm font-medium ${colors[Math.min(depth, colors.length - 1)]}`}
+      >
+        {node.label}
+      </span>
+      {node.children && node.children.length > 0 && (
+        <ul className="ml-4 border-l-2 border-purple-200 pl-4">
+          {node.children.map((child, i) => (
+            <MindTree key={i} node={child} depth={depth + 1} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 export default function MindmapsPage() {
   const [file, setFile] = useState<File | null>(null);
   const [text, setText] = useState("");
   const [levels, setLevels] = useState("3");
   const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<MindMapResult | null>(null);
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
     if (!file && !text.trim()) {
       setMessage("Veuillez importer un fichier ou saisir un texte.");
       return;
     }
 
-    setMessage(
-      "Votre contenu est prêt. La connexion avec le backend IA sera ajoutée ensuite."
-    );
+    setLoading(true);
+    setMessage("");
+    setResult(null);
+
+    try {
+      const formData = new FormData();
+      if (file) formData.append("file", file, file.name);
+      else formData.append("text", text);
+      formData.append("levels", levels);
+
+      const response = await fetch("/api/agent/mindmap", {
+        method: "POST",
+        body: formData,
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        setMessage(data.error ?? "Erreur lors de la génération.");
+        return;
+      }
+
+      setResult(data);
+    } catch {
+      setMessage("Impossible de contacter le serveur.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -68,12 +129,12 @@ export default function MindmapsPage() {
                   Cliquez pour choisir un fichier
                 </span>
                 <span className="mt-2 text-sm text-gray-500">
-                  PDF, DOCX, PPTX, TXT, PNG, JPG
+                  PDF, DOCX, PPTX, TXT
                 </span>
 
                 <input
                   type="file"
-                  accept=".pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg"
+                  accept=".pdf,.docx,.pptx,.txt"
                   className="hidden"
                   onChange={(e) => {
                     setFile(e.target.files?.[0] || null);
@@ -134,10 +195,11 @@ export default function MindmapsPage() {
 
             <Button
               onClick={handleGenerate}
+              disabled={loading}
               className="w-full bg-purple-600 hover:bg-purple-700"
             >
               <Sparkles size={18} className="mr-2" />
-              Générer ma carte mentale
+              {loading ? "Génération en cours..." : "Générer ma carte mentale"}
             </Button>
 
             {message && (
@@ -156,19 +218,28 @@ export default function MindmapsPage() {
             </CardTitle>
           </CardHeader>
 
-          <CardContent className="flex min-h-[450px] flex-col items-center justify-center text-center">
-            <div className="rounded-full bg-purple-100 p-6 text-purple-600">
-              <Brain size={48} />
-            </div>
-
-            <h3 className="mt-5 text-xl font-semibold">
-              Votre carte mentale apparaîtra ici
-            </h3>
-
-            <p className="mt-2 max-w-sm text-sm text-gray-500">
-              Importez un document ou saisissez un texte pour préparer la
-              génération de votre carte mentale.
-            </p>
+          <CardContent className="min-h-[450px]">
+            {result ? (
+              <div className="space-y-3">
+                <h3 className="text-xl font-semibold">{result.title}</h3>
+                <ul>
+                  <MindTree node={result.content.root} />
+                </ul>
+              </div>
+            ) : (
+              <div className="flex min-h-[450px] flex-col items-center justify-center text-center">
+                <div className="rounded-full bg-purple-100 p-6 text-purple-600">
+                  <Brain size={48} />
+                </div>
+                <h3 className="mt-5 text-xl font-semibold">
+                  Votre carte mentale apparaîtra ici
+                </h3>
+                <p className="mt-2 max-w-sm text-sm text-gray-500">
+                  Importez un document ou saisissez un texte, ou demandez-la
+                  directement à l&apos;agent dans le chat.
+                </p>
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>

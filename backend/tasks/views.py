@@ -828,6 +828,145 @@ class AgentQuizFileAPIView(APIView):
 
 
 # ==========================================
+# 8 bis. GENERATION DE CARTE MENTALE
+# ==========================================
+
+class AgentMindMapAPIView(APIView):
+    """Génère une carte mentale depuis un fichier OU un texte (via FastAPI)."""
+
+    permission_classes = [AdminReaderPermission]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        uploaded_file = request.FILES.get("file")
+        text = request.data.get("text", "") or ""
+
+        if uploaded_file is None and not str(text).strip():
+            return Response(
+                {"error": "Veuillez importer un fichier ou saisir un texte."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            levels = int(request.data.get("levels", 3))
+        except (ValueError, TypeError):
+            return Response(
+                {"error": "Le nombre de niveaux doit être un entier."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not 2 <= levels <= 5:
+            return Response(
+                {"error": "Le nombre de niveaux doit être entre 2 et 5."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if uploaded_file is not None:
+            extension = os.path.splitext(uploaded_file.name)[1].lower()
+
+            if extension not in [".pdf", ".docx", ".pptx", ".txt"]:
+                return Response(
+                    {"error": "Format non accepté. Utilisez PDF, DOCX, PPTX ou TXT."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if uploaded_file.size == 0 or uploaded_file.size > 10 * 1024 * 1024:
+                return Response(
+                    {"error": "Le fichier doit faire entre 1 octet et 10 Mo."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        boundary = "----StudyMateBoundary" + uuid.uuid4().hex
+        body = bytearray()
+
+        fields = {"levels": str(levels), "text": str(text)}
+
+        for name, value in fields.items():
+            body.extend(f"--{boundary}\r\n".encode("utf-8"))
+            body.extend(
+                f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8")
+            )
+            body.extend(value.encode("utf-8"))
+            body.extend(b"\r\n")
+
+        if uploaded_file is not None:
+            filename = uploaded_file.name.replace("\\", "_").replace('"', "_")
+            content_type = uploaded_file.content_type or "application/octet-stream"
+            body.extend(f"--{boundary}\r\n".encode("utf-8"))
+            body.extend(
+                f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode("utf-8")
+            )
+            body.extend(f"Content-Type: {content_type}\r\n\r\n".encode("utf-8"))
+            body.extend(uploaded_file.read())
+            body.extend(b"\r\n")
+
+        body.extend(f"--{boundary}--\r\n".encode("utf-8"))
+
+        agent_url = os.getenv(
+            "AGENT_SERVICE_URL", "http://127.0.0.1:8000"
+        ).rstrip("/") + "/agent/mindmap"
+
+        agent_request = urllib.request.Request(
+            agent_url,
+            data=bytes(body),
+            headers=get_agent_headers({
+                "Content-Type": f"multipart/form-data; boundary={boundary}"
+            }),
+            method="POST"
+        )
+
+        try:
+            with urllib.request.urlopen(agent_request, timeout=180) as response:
+                data = json.loads(response.read().decode("utf-8"))
+
+        except urllib.error.HTTPError as error:
+            try:
+                message = json.loads(error.read().decode("utf-8")).get(
+                    "detail", "Le service IA a refusé la demande."
+                )
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                message = "Le service IA a refusé la demande."
+
+            return Response(
+                {"error": message},
+                status=(
+                    status.HTTP_400_BAD_REQUEST
+                    if 400 <= error.code < 500
+                    else status.HTTP_502_BAD_GATEWAY
+                )
+            )
+
+        except (urllib.error.URLError, TimeoutError):
+            return Response(
+                {"error": "Impossible de contacter le service FastAPI."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+
+        except (json.JSONDecodeError, TypeError):
+            return Response(
+                {"error": "Réponse invalide du service IA."},
+                status=status.HTTP_502_BAD_GATEWAY
+            )
+
+        if not isinstance(data, dict) or not isinstance(data.get("root"), dict):
+            return Response(
+                {"error": "Le service IA n'a pas retourné une carte valide."},
+                status=status.HTTP_502_BAD_GATEWAY
+            )
+
+        mindmap = GeneratedMindMap.objects.create(
+            user=request.user,
+            title=data.get("title", "Carte mentale"),
+            content=data
+        )
+
+        return Response(
+            GeneratedMindMapSerializer(mindmap).data,
+            status=status.HTTP_201_CREATED
+        )
+
+
+# ==========================================
 # 9. GESTION DES QUIZ GENERES
 # ==========================================
 

@@ -17,9 +17,10 @@ from .views import (
     GeneratedMindMapListCreateAPIView,
     GeneratedMindMapDetailAPIView,
     AgentQuizFileAPIView,
+    AgentMindMapAPIView,
 )
 
-from .internal_views import AuthorizeAgentToolAPIView
+from .internal_views import AuthorizeAgentToolAPIView, ExecuteAgentToolAPIView
 from .user_views import CurrentUserAPIView
 
 
@@ -60,11 +61,23 @@ urlpatterns = [
         name="agent-quiz-file",
     ),
 
+    path(
+        "agent/mindmap/",
+        AgentMindMapAPIView.as_view(),
+        name="agent-mindmap",
+    ),
+
     # Vérification interne des autorisations des outils IA
     path(
         "agent/internal/authorize-tool/",
         AuthorizeAgentToolAPIView.as_view(),
         name="authorize-agent-tool",
+    ),
+
+    path(
+        "agent/internal/execute-tool/",
+        ExecuteAgentToolAPIView.as_view(),
+        name="execute-agent-tool",
     ),
 
     # Fichiers importés
